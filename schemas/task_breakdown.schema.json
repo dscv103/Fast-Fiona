@@ -1,0 +1,252 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "task_breakdown.yaml",
+  "type": "object",
+  "required": [
+    "story",
+    "generation_date"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "story": {
+      "type": "object",
+      "required": [
+        "id",
+        "title",
+        "epic",
+        "sprint",
+        "points",
+        "priority",
+        "description",
+        "acceptance_criteria",
+        "definition_of_done",
+        "tasks",
+        "testing_requirements",
+        "links",
+        "source"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^US-[0-9]+$",
+          "description": "Unique user story identifier in format US-1, US-2, etc.",
+          "examples": ["US-1", "US-42", "US-137"]
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Short descriptive title of the user story"
+        },
+        "epic": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Name of the epic or feature area this story belongs to"
+        },
+        "sprint": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Sprint or iteration where this story will be implemented"
+        },
+        "points": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Story points estimating complexity and effort (typically 1-13)"
+        },
+        "priority": {
+          "type": "string",
+          "enum": [
+            "Critical",
+            "High",
+            "Medium",
+            "Low"
+          ],
+          "description": "Priority level indicating importance and scheduling order"
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Detailed description of the user story in 'As a... I want... So that...' format"
+        },
+        "acceptance_criteria": {
+          "type": "array",
+          "minItems": 1,
+          "description": "Testable criteria that must be met for this story to be accepted",
+          "items": {
+            "type": "string"
+          }
+        },
+        "definition_of_done": {
+          "type": "array",
+          "minItems": 1,
+          "description": "General quality criteria that must be met (e.g., tests pass, code reviewed)",
+          "items": {
+            "type": "string"
+          }
+        },
+        "tasks": {
+          "type": "array",
+          "minItems": 1,
+          "description": "List of implementation tasks breaking down this user story",
+          "items": {
+            "$ref": "#/$defs/task"
+          }
+        },
+        "testing_requirements": {
+          "type": "array",
+          "description": "Specific testing requirements for this story",
+          "items": {
+            "type": "string"
+          },
+          "default": []
+        },
+        "links": {
+          "type": "array",
+          "default": [],
+          "description": "Related external resources, documentation, or references",
+          "items": {
+            "type": "object",
+            "required": [
+              "title",
+              "url"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "title": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Title or description of the linked resource"
+              },
+              "url": {
+                "type": "string",
+                "minLength": 1,
+                "description": "URL of the linked resource"
+              }
+            }
+          }
+        },
+        "source": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Source or origin of this user story (e.g., Product Backlog, Customer Request)"
+        },
+        "traceability": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Cross-references to related requirements",
+          "properties": {
+            "requirements": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "default": [],
+              "description": "List of requirement IDs that this story implements"
+            }
+          }
+        }
+      }
+    },
+    "generation_date": {
+      "type": "string",
+      "format": "date",
+      "description": "Date when this task breakdown was generated in ISO 8601 format (YYYY-MM-DD)"
+    }
+  },
+  "$defs": {
+    "task": {
+      "type": "object",
+      "required": [
+        "id",
+        "title",
+        "estimate",
+        "assignee",
+        "status",
+        "description"
+      ],
+      "additionalProperties": false,
+      "description": "Individual implementation task",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^T-[0-9]{3}$",
+          "description": "Sequential task ID: T-001, T-002, ..., T-999",
+          "examples": ["T-001", "T-042", "T-137"]
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Short descriptive title of the task"
+        },
+        "estimate": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Time estimate in hours for completing this task"
+        },
+        "assignee": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Person or team assigned to complete this task"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "To Do",
+            "In Progress",
+            "Blocked",
+            "Complete"
+          ],
+          "description": "Current status of task execution"
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Detailed description of what needs to be done"
+        },
+        "dependencies": {
+          "type": "array",
+          "description": "List of task IDs (T-XXX format) that must be completed before this task",
+          "items": {
+            "type": "string"
+          },
+          "default": []
+        },
+        "subtasks": {
+          "type": "array",
+          "description": "List of smaller subtasks or checklist items",
+          "items": {
+            "type": "string"
+          },
+          "default": []
+        },
+        "technical_notes": {
+          "type": "string",
+          "description": "Technical details, implementation notes, or architectural considerations"
+        },
+        "deliverables": {
+          "type": "array",
+          "description": "Expected outputs or artifacts from completing this task",
+          "items": {
+            "type": "string"
+          },
+          "default": []
+        },
+        "traceability": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Cross-references to related requirements",
+          "properties": {
+            "requirements": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "default": [],
+              "description": "List of requirement IDs that this task implements"
+            }
+          }
+        }
+      }
+    }
+  }
+}

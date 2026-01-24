@@ -1,0 +1,130 @@
+name: Python 3.13 Refactor Request
+description: Request a behavior-preserving refactor with a tight scope and measurable outcomes.
+title: "Refactor: "
+labels:
+  - refactor
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Refactors must be scoped and behavior-preserving unless explicitly stated.
+
+  - type: input
+    id: short_title
+    attributes:
+      label: Short title
+      description: Brief, specific summary of the refactor goal.
+      placeholder: "Split monolithic parser into small modules"
+    validations:
+      required: true
+
+  - type: textarea
+    id: goal
+    attributes:
+      label: Goal
+      description: What should improve and how will success be judged?
+      placeholder: |
+        Refactor objective:
+        Success criteria (measurable if possible):
+    validations:
+      required: true
+
+  - type: textarea
+    id: motivation
+    attributes:
+      label: Motivation / pain points
+      placeholder: |
+        - What is hard today (maintenance, testing, performance, readability)?
+        - What failures/bugs does this refactor prevent?
+    validations:
+      required: false
+
+  - type: textarea
+    id: scope
+    attributes:
+      label: Scope (in / out)
+      description: Prevents “accidental rewrite”.
+      placeholder: |
+        In scope:
+        - ...
+
+        Out of scope:
+        - ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: affected_areas
+    attributes:
+      label: Affected files / modules / APIs
+      placeholder: |
+        - Files:
+        - Public APIs that must remain stable:
+        - Internal modules/classes involved:
+    validations:
+      required: false
+
+  - type: textarea
+    id: constraints
+    attributes:
+      label: Constraints
+      description: Defaults are recommended; edit only if needed.
+      value: |
+        - Target: CPython 3.13.
+        - Preserve external behavior (I/O, exceptions, logging) unless explicitly approved below.
+        - Use type hints and PEP 8 style.
+        - Prefer stdlib over introducing new dependencies.
+        - Keep changes minimal and incremental; avoid sweeping rewrites.
+        - Update/add tests to lock in existing behavior where helpful.
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: allowed_changes
+    attributes:
+      label: Allowed changes
+      description: Check only what is permitted.
+      options:
+        - label: Change internal module structure (move/rename files)
+          required: false
+        - label: Change function/class names (requires updating call sites)
+          required: false
+        - label: Change public API
+          required: false
+        - label: Change runtime behavior (beyond bug fixes)
+          required: false
+
+  - type: textarea
+    id: risks
+    attributes:
+      label: Risks / rollout notes (optional)
+      placeholder: |
+        - Backward compatibility concerns:
+        - Migration steps:
+        - Performance risks:
+    validations:
+      required: false
+
+  - type: textarea
+    id: existing_context
+    attributes:
+      label: Existing context (paste only what’s needed)
+      description: Include key snippets, interfaces, or failing tests.
+      placeholder: |
+        Relevant code/snippets:
+        ```python
+        # paste here
+        ```
+
+        Current tests (if relevant):
+        ```python
+        # paste here
+        ```
+    validations:
+      required: false
+
+  - type: textarea
+    id: output_format
+    attributes:
+      label: Output format (for the coding assistant)
+      description: Keeps the response easy to apply and rev

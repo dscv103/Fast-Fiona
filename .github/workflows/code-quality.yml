@@ -1,0 +1,51 @@
+name: Code Quality
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main, develop]
+
+jobs:
+  code-quality:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-dev.txt
+
+      - name: Run ruff (linting)
+        run: ruff check .
+
+      - name: Run ruff (formatting check)
+        run: ruff format --check .
+
+      - name: Run pyrefly (type checking)
+        run: pyrefly check .
+        continue-on-error: true # Type checking warnings shouldn't fail the build
+
+      - name: Run bandit (security)
+        run: bandit -r . -c pyproject.toml
+        continue-on-error: true # Security warnings shouldn't fail the build
+
+      - name: Run tests
+        run: pytest --tb=short
+
+      - name: Upload workflow logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v6
+        with:
+          name: opencode-review-logs
+          path: |
+            ${{ github.workspace }}/.opencode/
+            ${{ runner.temp }}/*.log
+          retention-days: 7

@@ -1,0 +1,103 @@
+name: opencode-implement
+
+on:
+  issues:
+    types: [labeled]
+
+jobs:
+  implement:
+    if: github.event.label.name == 'Opencode-Implement'
+    runs-on: ubuntu-latest
+
+    concurrency:
+      group: opencode-implement-${{ github.event.issue.number }}
+      cancel-in-progress: true
+
+    timeout-minutes: 30
+
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+      id-token: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Run OpenCode implement agent
+        uses: anomalyco/opencode/github@latest # replace with a known-good tag
+        env:
+          CHUTES_API_KEY: ${{ secrets.CHUTES_API_KEY }}
+        with:
+          model: chutes/MiniMaxAI/MiniMax-M2.1-TEE
+          agent: implement
+          prompt: |
+            You are an implementation agent running from a GitHub Issue that has been labeled "Opencode-Implement".
+
+            GOAL:
+            - Implement the feature request described in this Issue.
+            - Create a Pull Request with the changes.
+
+            IMPORTANT RULES:
+            - Do NOT create new GitHub issues.
+            - Do NOT do a general codebase review.
+            - Focus ONLY on implementing the requested feature (and any required refactors/tests/docs).
+
+            WORKFLOW:
+            1) Read the issue title and body carefully. Extract:
+               - What is being requested (requirements)
+               - Expected behavior / acceptance criteria (explicit or implied)
+               - Any constraints or edge cases
+            2) Inspect the relevant code to find the correct implementation location(s).
+            3) Implement the change with minimal, clean diffs:
+               - Follow existing style and patterns
+               - Add/modify tests when possible
+               - Update docs if the feature changes user-facing behavior
+            4) Ensure the solution is correct:
+               - Run the most appropriate test command(s) available in the repo
+               - If tests cannot be run, explain exactly why in the PR description
+
+            PULL REQUEST REQUIREMENTS:
+            - Create a new branch (name it like: opencode/issue-<issue_number>-<short-slug>)
+            - Commit changes with a clear message (e.g., "feat: <short description>" or "fix: <short description>")
+            - Open a Pull Request back to the default branch
+            - The PR body MUST include:
+              - "Closes #<issue_number>" on its own line (so GitHub links/auto-closes)
+              - ## Summary (what changed)
+              - ## Implementation notes (key design choices)
+              - ## Testing (what you ran and results)
+              - ## Screenshots / evidence (if UI-facing)
+              - ## Risks / rollback (if relevant)
+
+            LABELING / HOUSEKEEPING (optional, if permitted):
+            - After opening the PR, leave a comment on the issue with:
+              - A link to the PR
+              - A short summary of what was implemented
+              - Any follow-up items (if something must be done manually)
+            - If the repository uses implementation status labels, add an appropriate label (e.g., "in-progress" or "ready-for-review") to the PR, if possible.
+
+            FAILURE HANDLING:
+            - If the issue is ambiguous or missing requirements:
+              - Ask clarifying questions by commenting on the issue
+              - Do NOT open a PR until requirements are clear
+            - If the request is too large:
+              - Propose a phased plan in a comment
+              - Implement the smallest safe slice and open a PR for that slice
+
+            OUTPUT FORMAT:
+            - Keep all PR/issue text in GitHub-flavored Markdown.
+            - Use ATX headings (## Heading) and fenced code blocks (```lang).
+
+      - name: Upload workflow logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v6
+        with:
+          name: opencode-review-logs
+          path: |
+            ${{ github.workspace }}/.opencode/
+            ${{ runner.temp }}/*.log
+          retention-days: 7

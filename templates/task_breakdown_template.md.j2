@@ -1,0 +1,126 @@
+---
+generated: {{ generation_date if generation_date else 'N/A' }}
+schema_version: 1.0
+generated_by: Jinja2 Template
+validation: schemas/task_breakdown.schema.json
+---
+
+# User Story: {{ story.title if story and story.title else 'Task Breakdown' }}
+
+**ID:** {{ story.id if story and story.id else 'N/A' }}  
+**Epic:** {{ story.epic if story and story.epic else 'N/A' }}  
+**Sprint:** {{ story.sprint if story and story.sprint else 'N/A' }}  
+**Story Points:** {{ story.points if story and story.points else 0 }}  
+**Priority:** {{ story.priority if story and story.priority else 'N/A' }}
+
+## Description
+
+{{ story.description if story and story.description else 'No description provided.' }}
+
+## Acceptance Criteria
+
+{% if story and story.acceptance_criteria and story.acceptance_criteria|length > 0 %}
+{% for criterion in story.acceptance_criteria %}
+- {{ criterion }}
+{% endfor %}
+{% else %}
+*No acceptance criteria specified.*
+{% endif %}
+
+## Definition of Done
+
+{% if story and story.definition_of_done and story.definition_of_done|length > 0 %}
+{% for item in story.definition_of_done %}
+- {{ item }}
+{% endfor %}
+{% else %}
+*No definition of done specified.*
+{% endif %}
+
+{% if story and story.traceability and story.traceability.requirements and story.traceability.requirements|length > 0 %}
+## Requirements Traceability
+
+This story implements the following requirements:
+{% for req_id in story.traceability.requirements %}
+- {{ req_id }}
+{% endfor %}
+{% endif %}
+
+## Tasks
+
+{% if story and story.tasks and story.tasks|length > 0 %}
+{% for task in story.tasks %}
+### {{ task.id }}: {{ task.title }}
+
+- **Estimate:** {{ task.estimate }} hours
+- **Assignee:** {{ task.assignee }}
+- **Status:** {{ task.status }}
+
+**Description:**  
+{{ task.description }}
+
+{% if task.dependencies and task.dependencies|length > 0 %}
+**Dependencies:**
+{% for dep in task.dependencies %}
+- {{ dep }}
+{% endfor %}
+{% endif %}
+
+{% if task.subtasks and task.subtasks|length > 0 %}
+**Subtasks:**
+{% for subtask in task.subtasks %}
+- {{ subtask }}
+{% endfor %}
+{% endif %}
+
+{% if task.deliverables and task.deliverables|length > 0 %}
+**Deliverables:**
+{% for deliverable in task.deliverables %}
+- {{ deliverable }}
+{% endfor %}
+{% endif %}
+
+{% if task.technical_notes %}
+**Technical Notes:**  
+{{ task.technical_notes }}
+{% endif %}
+
+{% if task.traceability and task.traceability.requirements and task.traceability.requirements|length > 0 %}
+**Requirements Traceability:**
+{% for req_id in task.traceability.requirements %}
+- {{ req_id }}
+{% endfor %}
+{% endif %}
+
+---
+
+{% endfor %}
+{% else %}
+*No tasks specified.*
+{% endif %}
+
+## Testing Requirements
+
+{% if story and story.testing_requirements and story.testing_requirements|length > 0 %}
+{% for test_req in story.testing_requirements %}
+- {{ test_req }}
+{% endfor %}
+{% else %}
+*No testing requirements specified.*
+{% endif %}
+
+{% if story and story.links and story.links|length > 0 %}
+## Related Links
+
+{% for link in story.links %}
+- [{{ link.title }}]({{ link.url }})
+{% endfor %}
+{% endif %}
+
+## Source
+
+{{ story.source if story and story.source else 'N/A' }}
+
+---
+
+*Generated on: {{ generation_date if generation_date else 'N/A' }}*

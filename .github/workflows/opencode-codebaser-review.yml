@@ -1,0 +1,85 @@
+name: opencode-review
+
+on:
+   # schedule:
+   #     - cron: "0 13 * * 1" # Mondays at 1 PM UTC
+    workflow_dispatch: {}
+
+jobs:
+    review:
+        runs-on: ubuntu-latest
+        # Only run if triggered by schedule/manual, or if the specific label was added
+        if: |
+            github.event_name == 'schedule' || 
+            github.event_name == 'workflow_dispatch'
+        permissions:
+            contents: write
+            pull-requests: write
+            issues: write
+            id-token: write
+
+        steps:
+            - name: Checkout repository
+              uses: actions/checkout@v6
+              with:
+                  fetch-depth: 0
+                  persist-credentials: true
+
+            - name: Verify GitHub authentication
+              run: |
+                  if ! gh auth status; then
+                    echo "::error::GitHub authentication failed"
+                    exit 1
+                  fi
+              env:
+                  GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+            - name: Run OpenCode review agent
+              uses: anomalyco/opencode/github@latest
+              env:
+                  CHUTES_API_KEY: ${{ secrets.CHUTES_API_KEY }}
+                  GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+              with:
+                  model: chutes/MiniMaxAI/MiniMax-M2.1-TEE
+                  agent: codereview
+                  use_github_token: true
+                  prompt: |
+                      Review the codebase carefully for correctness, style, and efficiency.
+                      Give constructive criticism for how to improve it.
+
+                      AUTOMATED TRACKING RULES:
+                      - If you find issues worth addressing, create GitHub issues to track them.
+                      - Create AT MOST 5 GitHub issues total in this run.
+                      - Prioritize the top 5 by impact (security > correctness > data loss > performance > maintainability).
+                      - If there are more than 5 findings:
+                        - Do NOT create additional issues.
+                        - Instead, add a "Remaining Findings (Not Filed)" section to the LAST issue you create,
+                          listing the remaining items as bullets with file paths and brief notes.
+
+                      ISSUE FORMAT REQUIREMENTS (each issue):
+                      - Title: concise, starts with priority tag: [High], [Medium], or [Low]
+                      - Body MUST use GitHub-flavored Markdown:
+                        - Use ATX headings like "## Summary" (do NOT use underline headings like "====" or "----")
+                        - Use real newlines (do NOT output literal "\n")
+                        - Use bullet lists where appropriate
+                        - Use fenced code blocks with a language tag (```python)
+                      - Body must include sections in this exact order:
+                        1) ## Summary
+                        2) ## Evidence (file paths + line numbers if available)
+                        3) ## Impact
+                        4) ## Proposed fix
+                        5) ## Acceptance criteria (as a task list using "- [ ]")
+
+                      DEDUPLICATION:
+                      - Before creating a new issue for a finding, check if a similar issue already exists.
+                        If it exists, do not create a duplicate; instead, reference it in your output and move on.
+
+            - name: Upload workflow logs on failure
+              if: failure()
+              uses: actions/upload-artifact@v6
+              with:
+                  name: opencode-review-logs
+                  path: |
+                      ${{ github.workspace }}/.opencode/
+                      ${{ runner.temp }}/*.log
+                  retention-days: 7

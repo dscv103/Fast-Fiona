@@ -1,0 +1,25 @@
+project:
+  name: TBD
+  version: 0.1
+  date: TBD
+  author: TBD
+  status: Draft
+  summary: TBD
+
+functional_requirements:
+- title: TBD
+  priority: TBD
+  status: TBD
+  owner: TBD
+  sprint: TBD
+  description: TBD
+  acceptance_criteria:
+  - TBD
+  dependencies: []
+  test_cases: []
+
+non_functional_requirements: []
+constraints: []
+assumptions: []
+glossary: []
+generation_date: TBD

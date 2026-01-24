@@ -1,0 +1,44 @@
+name: opencode-pr-review
+
+on:
+    pull_request:
+        types: [opened, synchronize, reopened, ready_for_review, labeled]
+
+jobs:
+    review:
+        if: github.event.label.name == 'Opencode-Review'
+        runs-on: ubuntu-latest
+        permissions:
+            id-token: write
+            contents: read
+            pull-requests: read
+            issues: read
+
+        steps:
+            - name: Checkout repository (avoid duplicate Authorization header)
+              uses: actions/checkout@v6
+              with:
+                  persist-credentials: false
+                  fetch-depth: 0
+
+            - name: Run OpenCode review agent
+              uses: anomalyco/opencode/github@latest
+              env:
+                  CHUTES_API_KEY: ${{ secrets.CHUTES_API_KEY }}
+              with:
+                  model: chutes/MiniMaxAI/MiniMax-M2.1-TEE
+                  agent: codereview
+                  prompt: |
+                      Review this pull request:
+                        - Check the code carefully for correctness, style, and efficiency
+                        - Give constructive criticism for how to improve it
+
+            - name: Upload workflow logs on failure
+              if: failure()
+              uses: actions/upload-artifact@v6
+              with:
+                  name: opencode-review-logs
+                  path: |
+                      ${{ github.workspace }}/.opencode/
+                      ${{ runner.temp }}/*.log
+                  retention-days: 7

@@ -1,0 +1,152 @@
+---
+generated: {{ generation_date if generation_date else 'N/A' }}
+schema_version: {{ module.version if module and module.version else '1.0.0' }}
+generated_by: Jinja2 Template
+validation: schemas/test_spec.schema.json
+---
+
+# Test Specification: {{ module.name if module and module.name else 'Test Suite' }}
+
+**Version:** {{ module.version if module and module.version else 'N/A' }}  
+**Date:** {{ module.date if module and module.date else 'N/A' }}  
+**Test Lead:** {{ module.test_lead if module and module.test_lead else 'N/A' }}
+
+## Test Strategy
+
+{{ module.strategy if module and module.strategy else 'No test strategy specified.' }}
+
+{% if module and module.traceability and module.traceability.requirements and module.traceability.requirements|length > 0 %}
+## Requirements Traceability
+
+This test suite validates the following requirements:
+{% for req_id in module.traceability.requirements %}
+- {{ req_id }}
+{% endfor %}
+{% endif %}
+
+{% if module and module.traceability and module.traceability.tasks and module.traceability.tasks|length > 0 %}
+## Task Traceability
+
+This test suite covers the following tasks:
+{% for task_id in module.traceability.tasks %}
+- {{ task_id }}
+{% endfor %}
+{% endif %}
+
+{% if module and module.traceability and module.traceability.endpoints and module.traceability.endpoints|length > 0 %}
+## Endpoint Traceability
+
+This test suite validates the following API endpoints:
+{% for endpoint_id in module.traceability.endpoints %}
+- {{ endpoint_id }}
+{% endfor %}
+{% endif %}
+
+## Test Cases
+
+{% if module and module.tests and module.tests|length > 0 %}
+{% for test in module.tests %}
+### {{ test.id }}: {{ test.title }}
+
+- **Feature:** {{ test.feature }}
+- **Type:** {{ test.type }}
+- **Priority:** {{ test.priority }}
+- **Status:** {{ test.status }}
+- **Assignee:** {{ test.assignee }}
+- **Automated:** {{ 'Yes' if test.automated else 'No' }}
+
+**Objective:**  
+{{ test.objective }}
+
+{% if test.preconditions and test.preconditions|length > 0 %}
+**Preconditions:**
+{% for precond in test.preconditions %}
+- {{ precond }}
+{% endfor %}
+{% endif %}
+
+**Test Steps:**
+{% for step in test.steps %}
+{{ loop.index }}. **Action:** {{ step.action }}  
+   **Expected:** {{ step.expected }}
+{% endfor %}
+
+{% if test.test_data and test.test_data|length > 0 %}
+**Test Data:**
+
+| Parameter | Value | Type |
+|-----------|-------|------|
+{% for data in test.test_data %}
+| {{ data.parameter }} | {{ data.value }} | {{ data.type }} |
+{% endfor %}
+{% endif %}
+
+{% if test.postconditions and test.postconditions|length > 0 %}
+**Postconditions:**
+{% for postcond in test.postconditions %}
+- {{ postcond }}
+{% endfor %}
+{% endif %}
+
+**Pass Criteria:**  
+{{ test.pass_criteria }}
+
+{% if test.notes %}
+**Notes:**  
+{{ test.notes }}
+{% endif %}
+
+{% if test.traceability and (test.traceability.requirements or test.traceability.tasks or test.traceability.endpoints) %}
+**Traceability:**
+{% if test.traceability.requirements and test.traceability.requirements|length > 0 %}
+- Requirements: {{ test.traceability.requirements|join(', ') }}
+{% endif %}
+{% if test.traceability.tasks and test.traceability.tasks|length > 0 %}
+- Tasks: {{ test.traceability.tasks|join(', ') }}
+{% endif %}
+{% if test.traceability.endpoints and test.traceability.endpoints|length > 0 %}
+- Endpoints: {{ test.traceability.endpoints|join(', ') }}
+{% endif %}
+{% endif %}
+
+---
+
+{% endfor %}
+{% else %}
+*No test cases specified.*
+{% endif %}
+
+## Test Environments
+
+{% if module and module.environments and module.environments|length > 0 %}
+{% for env in module.environments %}
+### {{ env.name }}
+
+- **Description:** {{ env.description }}
+- **URL:** {{ env.url }}
+- **Database:** {{ env.database }}
+
+{% endfor %}
+{% else %}
+*No test environments specified.*
+{% endif %}
+
+## Test Schedule
+
+{% if module and module.schedule and module.schedule|length > 0 %}
+{% for phase in module.schedule %}
+### {{ phase.name }}
+
+- **Start Date:** {{ phase.start_date }}
+- **End Date:** {{ phase.end_date }}
+- **Scope:** {{ phase.scope }}
+- **Team:** {{ phase.team|join(', ') }}
+
+{% endfor %}
+{% else %}
+*No test schedule specified.*
+{% endif %}
+
+---
+
+*Generated on: {{ generation_date if generation_date else 'N/A' }}*

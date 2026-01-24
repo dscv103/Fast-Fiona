@@ -1,0 +1,25 @@
+version: 2
+
+updates:
+  # Keep GitHub Actions (and reusable workflow references) up to date
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "07:00"
+      timezone: "America/Chicago"
+
+    # Optional quality-of-life settings
+    open-pull-requests-limit: 10
+    labels:
+      - "dependencies"
+      - "github-actions"
+    commit-message:
+      prefix: "chore(deps)"
+
+    # Group all Action updates into a single PR (reduces PR noise)
+    groups:
+      github-actions:
+        patterns:
+          - "*"

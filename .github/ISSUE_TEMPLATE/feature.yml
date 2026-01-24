@@ -1,0 +1,97 @@
+name: Python 3.13 Feature / Implementation Request
+description: Request a Python 3.13 feature implementation with token-efficient, paste-ready output.
+title: "Feature: "
+labels:
+  - enhancement
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Fill out this issue to request an implementation in Python 3.13.
+        Keep entries concise; include only the context needed to build the feature.
+
+  - type: input
+    id: short_title
+    attributes:
+      label: Short title
+      description: A brief, specific title for the idea.
+      placeholder: "Add <feature> to <component>"
+    validations:
+      required: true
+
+  - type: textarea
+    id: high_level_idea
+    attributes:
+      label: High-level idea (placeholder)
+      description: Describe what you want built. Include user-visible behavior and success criteria.
+      placeholder: |
+        [HIGH_LEVEL_IDEA_GOES_HERE]
+    validations:
+      required: true
+
+  - type: textarea
+    id: constraints
+    attributes:
+      label: Constraints
+      description: Defaults are recommended; edit only if needed.
+      value: |
+        - Target: CPython 3.13.
+        - Use type hints and PEP 8 style.
+        - Prefer stdlib over third-party dependencies unless strictly necessary.
+        - Make the code safe for free-threaded execution where relevant (avoid unnecessary global mutable state).
+        - Keep responsibilities small and composable.
+    validations:
+      required: true
+
+  - type: textarea
+    id: existing_context
+    attributes:
+      label: Existing context
+      description: Paste relevant code, file paths, APIs, schemas, or constraints (only what’s needed).
+      placeholder: |
+        - Relevant files/paths:
+        - Existing functions/classes to integrate with:
+        - Any schemas (JSON/DB), sample inputs/outputs:
+    validations:
+      required: false
+
+  - type: textarea
+    id: requirements
+    attributes:
+      label: Requirements
+      description: List functional requirements and edge cases.
+      placeholder: |
+        - Must:
+        - Must not:
+        - Edge cases:
+        - Performance/latency expectations:
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: deliverables
+    attributes:
+      label: Deliverables
+      description: Select what you want produced.
+      options:
+        - label: Implementation code
+          required: true
+        - label: Minimal tests / usage snippet
+          required: false
+        - label: Small docstrings for public APIs
+          required: true
+
+  - type: textarea
+    id: output_format
+    attributes:
+      label: Output format (for the coding assistant)
+      description: This tells the assistant how to respond so the result is easy to apply.
+      value: |
+        Return only:
+        1) A short bullet list of created/modified files (no explanations).
+        2) For each file, a single fenced code block with the full file contents.
+        3) Optionally, a final fenced code block with example usage or tests.
+
+        Do not include extra prose, reasoning, or markdown outside the structures above.
+    validations:
+      required: true

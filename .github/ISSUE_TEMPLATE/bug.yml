@@ -1,0 +1,137 @@
+name: Python 3.13 Bug Report
+description: Report a defect with clear repro steps and minimal necessary context.
+title: "Bug: "
+labels:
+  - bug
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Keep this report concise and reproducible. Include only the context needed to fix the bug.
+
+  - type: input
+    id: short_title
+    attributes:
+      label: Short title
+      description: Brief, specific summary of the bug.
+      placeholder: "Crash when parsing empty CSV"
+    validations:
+      required: true
+
+  - type: textarea
+    id: summary
+    attributes:
+      label: Summary
+      description: What is broken and where?
+      placeholder: |
+        What happens, in one or two sentences:
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected_vs_actual
+    attributes:
+      label: Expected vs actual
+      placeholder: |
+        Expected:
+        Actual:
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Provide minimal steps and a minimal input example.
+      placeholder: |
+        1)
+        2)
+        3)
+
+        Minimal example input (if any):
+        ```
+        <paste here>
+        ```
+    validations:
+      required: true
+
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: Add only what matters for repro.
+      value: |
+        - OS:
+        - Python: 3.13.x
+        - Package manager (pip/uv/poetry):
+        - Relevant deps + versions:
+        - Execution context (CLI/service/notebook):
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs / traceback
+      description: Paste the full traceback or relevant log excerpt.
+      placeholder: |
+        ```
+        <paste traceback/logs here>
+        ```
+    validations:
+      required: false
+
+  - type: textarea
+    id: suspected_area
+    attributes:
+      label: Suspected area (optional)
+      description: If known, point to files/functions/commits.
+      placeholder: |
+        - Files:
+        - Functions/classes:
+        - Suspected change/commit:
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: severity_repro
+    attributes:
+      label: Severity & reproducibility
+      options:
+        - label: Reproducible locally
+          required: false
+        - label: Regression (worked previously)
+          required: false
+        - label: Causes data loss / incorrect results
+          required: false
+        - label: Blocks release / critical path
+          required: false
+
+  - type: textarea
+    id: constraints
+    attributes:
+      label: Constraints (for the fix)
+      description: Defaults are recommended; edit only if needed.
+      value: |
+        - Target: CPython 3.13.
+        - Prefer minimal, surgical change over large rewrites.
+        - Prefer stdlib over new third-party dependencies unless strictly necessary.
+        - Add/adjust a test that fails before the fix and passes after.
+        - Keep behavior unchanged except for the bug fix.
+    validations:
+      required: true
+
+  - type: textarea
+    id: output_format
+    attributes:
+      label: Output format (for the coding assistant)
+      description: Ensures the response is easy to apply.
+      value: |
+        Return only:
+        1) A short bullet list of created/modified files (no explanations).
+        2) For each file, a single fenced code block with the full file contents.
+        3) If tests were added/updated, include them as files (not prose).
+
+        Do not include extra prose, reasoning, or markdown outside the structures above.
+    validations:
+      required: true

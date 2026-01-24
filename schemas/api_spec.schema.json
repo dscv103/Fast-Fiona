@@ -1,0 +1,512 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "api_spec.yaml",
+  "type": "object",
+  "required": [
+    "api"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "api": {
+      "type": "object",
+      "required": [
+        "title",
+        "version",
+        "description",
+        "contact",
+        "servers",
+        "tags",
+        "endpoints",
+        "schemas",
+        "security_schemes"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Title of the API"
+        },
+        "version": {
+          "type": "string",
+          "minLength": 1,
+          "description": "API version number (e.g., 1.0.0)"
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Detailed description of the API purpose and functionality"
+        },
+        "contact": {
+          "type": "object",
+          "required": [
+            "name",
+            "email"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "name": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Name of the contact person or team"
+            },
+            "email": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Contact email address"
+            }
+          }
+        },
+        "servers": {
+          "type": "array",
+          "minItems": 1,
+          "description": "List of server environments where the API is deployed",
+          "items": {
+            "type": "object",
+            "required": [
+              "url",
+              "description"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "url": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Base URL of the API server"
+              },
+              "description": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Description of the server environment (e.g., Production, Staging)"
+              }
+            }
+          }
+        },
+        "tags": {
+          "type": "array",
+          "minItems": 1,
+          "description": "List of tags for grouping API operations",
+          "items": {
+            "type": "object",
+            "required": [
+              "name",
+              "description"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Tag name (e.g., 'users', 'products')"
+              },
+              "description": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Description of what operations this tag groups"
+              }
+            }
+          }
+        },
+        "endpoints": {
+          "type": "array",
+          "minItems": 1,
+          "description": "List of API endpoints/operations",
+          "items": {
+            "$ref": "#/$defs/endpoint"
+          }
+        },
+        "schemas": {
+          "type": "array",
+          "minItems": 1,
+          "description": "List of data schemas used in requests and responses",
+          "items": {
+            "$ref": "#/$defs/schema_def"
+          }
+        },
+        "security_schemes": {
+          "type": "array",
+          "default": [],
+          "description": "Authentication and authorization schemes supported by the API",
+          "items": {
+            "$ref": "#/$defs/security_scheme"
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "http_method": {
+      "type": "string",
+      "enum": [
+        "get",
+        "post",
+        "put",
+        "patch",
+        "delete"
+      ],
+      "description": "HTTP method for the endpoint operation"
+    },
+    "parameter_location": {
+      "type": "string",
+      "enum": [
+        "path",
+        "query",
+        "header"
+      ],
+      "description": "Location where the parameter is sent in the HTTP request"
+    },
+    "primitive_type": {
+      "type": "string",
+      "enum": [
+        "string",
+        "integer",
+        "number",
+        "boolean",
+        "array",
+        "object"
+      ],
+      "description": "JSON Schema primitive data type"
+    },
+    "parameter": {
+      "type": "object",
+      "required": [
+        "name",
+        "location",
+        "description",
+        "required",
+        "type"
+      ],
+      "additionalProperties": false,
+      "description": "API endpoint parameter",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Parameter name"
+        },
+        "location": {
+          "$ref": "#/$defs/parameter_location"
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Description of the parameter purpose and usage"
+        },
+        "required": {
+          "type": "boolean",
+          "description": "Whether this parameter is required (true) or optional (false)"
+        },
+        "type": {
+          "$ref": "#/$defs/primitive_type"
+        },
+        "format": {
+          "type": "string",
+          "description": "Additional format specification (e.g., 'date', 'email', 'uuid')"
+        },
+        "example": {}
+      }
+    },
+    "response": {
+      "type": "object",
+      "required": [
+        "code",
+        "description",
+        "schema"
+      ],
+      "additionalProperties": false,
+      "description": "HTTP response specification",
+      "properties": {
+        "code": {
+          "type": "string",
+          "pattern": "^[0-9]{3}$",
+          "description": "HTTP status code (e.g., '200', '404', '500')"
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Description of what this response means"
+        },
+        "schema": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Name of the schema used for this response body"
+        }
+      }
+    },
+    "endpoint": {
+      "type": "object",
+      "required": [
+        "id",
+        "path",
+        "method",
+        "summary",
+        "description",
+        "operation_id",
+        "tags",
+        "responses"
+      ],
+      "additionalProperties": false,
+      "description": "API endpoint specification",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^OP-[0-9]{3}$",
+          "description": "Sequential endpoint ID: OP-001, OP-002, ..., OP-999",
+          "examples": ["OP-001", "OP-042", "OP-137"]
+        },
+        "path": {
+          "type": "string",
+          "pattern": "^/",
+          "description": "API endpoint path (must start with /)"
+        },
+        "method": {
+          "$ref": "#/$defs/http_method"
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Brief summary of what this endpoint does"
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Detailed description of endpoint functionality and behavior"
+        },
+        "operation_id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Unique identifier for this operation (typically camelCase, e.g., 'createUser')"
+        },
+        "tags": {
+          "type": "array",
+          "minItems": 1,
+          "description": "List of tags categorizing this endpoint",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "parameters": {
+          "type": "array",
+          "default": [],
+          "description": "List of parameters accepted by this endpoint",
+          "items": {
+            "$ref": "#/$defs/parameter"
+          }
+        },
+        "request_body": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "required",
+            "schema"
+          ],
+          "description": "Request body specification for this endpoint",
+          "properties": {
+            "required": {
+              "type": "boolean",
+              "description": "Whether a request body is required for this endpoint"
+            },
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Name of the schema used for the request body"
+            },
+            "description": {
+              "type": "string",
+              "description": "Description of the request body purpose"
+            }
+          }
+        },
+        "responses": {
+          "type": "object",
+          "required": [
+            "success",
+            "errors"
+          ],
+          "additionalProperties": false,
+          "description": "Response specifications for this endpoint",
+          "properties": {
+            "success": {
+              "$ref": "#/$defs/response",
+              "description": "Successful response specification"
+            },
+            "errors": {
+              "type": "array",
+              "default": [],
+              "description": "List of error response specifications",
+              "items": {
+                "$ref": "#/$defs/response"
+              }
+            }
+          }
+        },
+        "security": {
+          "type": "array",
+          "default": [],
+          "description": "Security requirements for this endpoint",
+          "items": {
+            "type": "object",
+            "required": [
+              "type"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "type": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Name of the security scheme to use"
+              }
+            }
+          }
+        },
+        "traceability": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Cross-references to related requirements",
+          "properties": {
+            "requirements": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "default": [],
+              "description": "List of requirement IDs that this endpoint implements"
+            }
+          }
+        }
+      }
+    },
+    "schema_property": {
+      "type": "object",
+      "required": [
+        "name",
+        "type",
+        "description"
+      ],
+      "additionalProperties": false,
+      "description": "Property definition within a schema",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Property name"
+        },
+        "type": {
+          "$ref": "#/$defs/primitive_type"
+        },
+        "format": {
+          "type": "string",
+          "description": "Additional format specification (e.g., 'date', 'email', 'uuid')"
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Description of the property purpose and usage"
+        },
+        "example": {},
+        "enum": {
+          "type": "array",
+          "description": "List of allowed values if this property is an enumeration",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "schema_def": {
+      "type": "object",
+      "required": [
+        "name",
+        "type",
+        "description",
+        "properties"
+      ],
+      "additionalProperties": false,
+      "description": "Schema definition for request/response bodies",
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+          "description": "Schema name (must be valid identifier: letters, numbers, underscores)"
+        },
+        "type": {
+          "type": "string",
+          "enum": [
+            "object"
+          ],
+          "description": "Schema type (currently only 'object' is supported)"
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Description of what this schema represents"
+        },
+        "required": {
+          "type": "array",
+          "default": [],
+          "description": "List of required property names",
+          "items": {
+            "type": "string"
+          }
+        },
+        "properties": {
+          "type": "array",
+          "minItems": 1,
+          "description": "List of properties in this schema",
+          "items": {
+            "$ref": "#/$defs/schema_property"
+          }
+        }
+      }
+    },
+    "security_scheme": {
+      "type": "object",
+      "required": [
+        "name",
+        "type",
+        "description"
+      ],
+      "additionalProperties": false,
+      "description": "Security scheme definition",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Name of the security scheme"
+        },
+        "type": {
+          "type": "string",
+          "enum": [
+            "http",
+            "apiKey",
+            "oauth2"
+          ],
+          "description": "Type of security scheme"
+        },
+        "scheme": {
+          "type": "string",
+          "description": "HTTP authorization scheme (e.g., 'bearer', 'basic')"
+        },
+        "bearer_format": {
+          "type": "string",
+          "description": "Format of the bearer token (e.g., 'JWT')"
+        },
+        "in": {
+          "type": "string",
+          "enum": [
+            "header",
+            "query",
+            "cookie"
+          ],
+          "description": "Location of API key in the request"
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Description of the security scheme"
+        }
+      }
+    }
+  }
+}

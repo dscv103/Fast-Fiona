@@ -1,0 +1,44 @@
+api:
+  title: TBD
+  version: 0.1.0
+  description: TBD
+  contact:
+    name: TBD
+    email: TBD
+  servers:
+  - url: https://api.example.com/v1
+    description: Production (TBD)
+  tags:
+  - name: core
+    description: Core operations
+
+  endpoints:
+  - id: OP-001
+    path: /health
+    method: get
+    summary: Health check
+    description: TBD
+    operation_id: healthCheck
+    tags:
+    - core
+    parameters: []
+    responses:
+      success:
+        code: '200'
+        description: OK
+        schema: Health
+      errors: []
+
+  schemas:
+  - name: Health
+    type: object
+    description: Health check response.
+    required:
+    - status
+    properties:
+    - name: status
+      type: string
+      description: Service status.
+      example: ok
+
+  security_schemes: []

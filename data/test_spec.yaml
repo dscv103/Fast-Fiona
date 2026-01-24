@@ -1,0 +1,38 @@
+module:
+  name: TBD
+  version: 0.1
+  date: TBD
+  test_lead: TBD
+  strategy: TBD
+  tests:
+  - id: TC-001
+    feature: TBD
+    type: Unit
+    priority: Medium
+    status: Planned
+    assignee: TBD
+    automated: true
+    title: TBD
+    objective: TBD
+    preconditions: []
+    steps:
+    - action: TBD
+      expected: TBD
+    - action: TBD
+      expected: TBD
+    test_data: []
+    postconditions: []
+    pass_criteria: TBD
+    notes: TBD
+    traceability:
+      requirements: []
+      tasks: []
+      endpoints: []
+  environments: []
+  schedule: []
+  traceability:
+    requirements: []
+    tasks: []
+    endpoints: []
+
+generation_date: TBD
