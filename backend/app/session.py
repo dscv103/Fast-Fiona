@@ -55,6 +55,14 @@ class SessionStore:
 
     This class provides a thread-safe singleton store for managing multiple
     concurrent agent sessions with locking for all operations.
+
+    Note:
+        MVP Limitation: Sessions accumulate indefinitely in memory. For production,
+        implement one of:
+        - Background task that removes sessions inactive for > N hours
+        - LRU cache with size limits using cachetools.LRUCache
+        - Explicit TTL per session with automatic expiry
+        The `last_activity` timestamp is tracked to support future cleanup implementation.
     """
 
     _sessions: dict[str, Session] = attr.field(factory=dict, init=False)

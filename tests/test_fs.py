@@ -410,6 +410,30 @@ async def test_apply_patch_outside_workspace(
 
 
 @pytest.mark.anyio
+async def test_apply_patch_mismatched_content(
+    coding_deps: CodingDependencies,
+) -> None:
+    """Test that patching with mismatched content fails."""
+    file_path = "patch_mismatch_test.txt"
+    # Create file with content A
+    await fs.write_file(
+        coding_deps, file_path, "line 1\nline 2\nline 3\n", "Setup test file"
+    )
+
+    # Try to apply patch expecting content B (wrong content)
+    patch = """@@ -1,3 +1,3 @@
+ wrong line 1
+-line 2
++modified
+ line 3
+"""
+
+    # Should raise ValueError about content mismatch
+    with pytest.raises(ValueError, match="does not match"):
+        await fs.apply_patch(coding_deps, file_path, patch, "Should fail")
+
+
+@pytest.mark.anyio
 async def test_apply_patch_atomic_write(
     coding_deps: CodingDependencies,
 ) -> None:
@@ -534,6 +558,30 @@ async def test_search_files_max_matches(
 
     assert isinstance(matches, list)
     assert len(matches) <= 5
+
+
+@pytest.mark.anyio
+async def test_search_files_max_matches_validation(
+    coding_deps: CodingDependencies,
+) -> None:
+    """Test that max_matches validation rejects out of range values."""
+    # Test max_matches too high
+    with pytest.raises(ValueError, match="max_matches must be between"):
+        await fs.search_files(
+            coding_deps,
+            pattern="test",
+            directory=".",
+            max_matches=999999,
+        )
+
+    # Test max_matches too low
+    with pytest.raises(ValueError, match="max_matches must be between"):
+        await fs.search_files(
+            coding_deps,
+            pattern="test",
+            directory=".",
+            max_matches=0,
+        )
 
 
 @pytest.mark.anyio

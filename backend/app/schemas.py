@@ -7,9 +7,13 @@ for validation and serialization.
 
 from __future__ import annotations
 
-from typing import Any, Literal
+from typing import Any, Literal, Self
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
+
+# Constants for default limits
+DEFAULT_MAX_SEARCH_MATCHES = 100
+DEFAULT_MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024  # 10 MB
 
 
 class AgentRunRequest(BaseModel):
@@ -55,6 +59,14 @@ class DeferredToolResult(BaseModel):
     result: Any | None = None
     error: str | None = None
 
+    @model_validator(mode="after")
+    def validate_result_or_error(self) -> Self:
+        """Validate that result/error are consistent with approval status."""
+        if not self.approved and self.error is None:
+            # Set a default error message for rejections
+            self.error = "Action rejected by user"
+        return self
+
 
 class FileDiff(BaseModel):
     """Represents a file change with before/after content."""
@@ -87,7 +99,7 @@ class FsSearchArgs(BaseModel):
     pattern: str
     directory: str = "."
     file_glob: str = "**/*"
-    max_matches: int = 100
+    max_matches: int = DEFAULT_MAX_SEARCH_MATCHES
 
 
 class ShellRunArgs(BaseModel):

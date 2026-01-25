@@ -21,6 +21,10 @@ from backend.app.deps import CodingDependencies
 
 logger = logging.getLogger(__name__)
 
+# Constants for default limits
+DEFAULT_MAX_SEARCH_MATCHES = 100
+MAX_SEARCH_MATCHES_LIMIT = 10000  # Hard limit to prevent resource exhaustion
+
 
 async def read_file(deps: CodingDependencies, file_path: str) -> str:
     """
@@ -299,6 +303,13 @@ def _apply_unified_diff(original_lines: list[str], patch: str) -> list[str]:
                     f"Patch extends beyond file (line {old_start + len(hunk_old_lines)})"
                 )
 
+            # Validate that patch content matches current file content
+            current_segment = result[old_start : old_start + len(hunk_old_lines)]
+            if current_segment != hunk_old_lines:
+                raise ValueError(
+                    f"Patch hunk does not match file content at line {old_start + 1}"
+                )
+
             # Replace old lines with new lines
             result[old_start : old_start + len(hunk_old_lines)] = hunk_new_lines
         else:
@@ -312,7 +323,7 @@ async def search_files(
     pattern: str,
     directory: str = ".",
     file_glob: str = "**/*",
-    max_matches: int = 100,
+    max_matches: int = DEFAULT_MAX_SEARCH_MATCHES,
 ) -> list[dict[str, Any]]:
     """
     Search for pattern in files recursively.
@@ -322,16 +333,26 @@ async def search_files(
         pattern: Regular expression pattern to search for
         directory: Directory to search relative to workspace_root
         file_glob: Glob pattern for files to search (default: all files)
-        max_matches: Maximum number of matches to return (default: 100)
+        max_matches: Maximum number of matches to return (default: 100, max: 10000)
 
     Returns:
         List of match dictionaries with file_path, line_number, and line_content
 
     Raises:
-        ValueError: If path is outside workspace or pattern is invalid
+        ValueError: If path is outside workspace, pattern is invalid, or max_matches out of range
         NotADirectoryError: If path is not a directory
+
+    Note:
+        Complex regex patterns may cause performance issues. Avoid patterns with
+        catastrophic backtracking (e.g., (a+)+b).
     """
     try:
+        # Validate max_matches to prevent resource exhaustion
+        if max_matches < 1 or max_matches > MAX_SEARCH_MATCHES_LIMIT:
+            raise ValueError(
+                f"max_matches must be between 1 and {MAX_SEARCH_MATCHES_LIMIT}, got {max_matches}"
+            )
+
         # Validate path is within workspace
         safe_path = deps.resolve_safe_path(directory)
 

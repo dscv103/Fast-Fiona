@@ -16,6 +16,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from backend.app.deps import CodingDependencies
 from backend.app.schemas import (
+    DEFAULT_MAX_SEARCH_MATCHES,
     AgentRunDeferred,
     AgentRunFinal,
     AgentRunRequest,
@@ -135,7 +136,7 @@ async def execute_tool_call(
             args["pattern"],
             args.get("directory", "."),
             args.get("file_glob", "**/*"),
-            args.get("max_matches", 100),
+            args.get("max_matches", DEFAULT_MAX_SEARCH_MATCHES),
         )
         return {"success": True, "matches": matches}
 
@@ -143,7 +144,7 @@ async def execute_tool_call(
     elif tool_name == "git_status":
         status = await git.git_status(deps, args.get("cwd", "."))
         return {
-            "success": True,
+            "success": status.is_repository and status.error is None,
             "is_repository": status.is_repository,
             "staged": status.staged,
             "changed": status.changed,
@@ -247,6 +248,10 @@ async def handle_deferred_results(
 
         if result.approved:
             try:
+                # Mark as completed BEFORE execution to prevent double-execution
+                # if request times out and client retries
+                session_store.mark_tool_completed(session_id, tool_call_id)
+
                 # Execute the approved tool call
                 execution_result = await execute_tool_call(
                     pending_request["tool_name"],
@@ -257,8 +262,7 @@ async def handle_deferred_results(
 
                 processed_results[tool_call_id] = execution_result
 
-                # Mark as completed and resolve approval
-                session_store.mark_tool_completed(session_id, tool_call_id)
+                # Resolve approval after successful execution
                 session_store.resolve_approval(
                     session_id, tool_call_id, execution_result
                 )
@@ -269,10 +273,11 @@ async def handle_deferred_results(
                     "success": False,
                     "error": str(e),
                 }
-                # Still resolve the approval
+                # Still resolve the approval (tool is already marked completed)
                 session_store.resolve_approval(session_id, tool_call_id, None)
         else:
-            # User rejected the tool call
+            # User rejected the tool call - mark completed to prevent retry
+            session_store.mark_tool_completed(session_id, tool_call_id)
             processed_results[tool_call_id] = {
                 "success": False,
                 "rejected": True,
