@@ -8,8 +8,13 @@ with proper locking and validation.
 from __future__ import annotations
 
 import logging
+import re
+import tempfile
+from pathlib import Path
+from typing import Any
 
 import anyio
+import attr
 from filelock import FileLock
 
 from backend.app.deps import CodingDependencies
@@ -143,4 +148,255 @@ async def list_files(deps: CodingDependencies, directory: str = ".") -> list[str
 
     except Exception as e:
         logger.error(f"Error listing directory {directory}: {e}")
+        raise
+
+
+@attr.define
+class SearchMatch:
+    """A single search result match."""
+
+    file_path: str
+    line_number: int
+    line_content: str
+
+
+async def apply_patch(deps: CodingDependencies, file_path: str, patch: str, reason: str) -> str:
+    """
+    Apply a unified diff patch to a file atomically.
+
+    Args:
+        deps: Workspace dependencies and configuration
+        file_path: Path to file relative to workspace_root
+        patch: Unified diff patch content
+        reason: Explanation for the patch operation
+
+    Returns:
+        Success message
+
+    Raises:
+        ValueError: If path is outside workspace or patch is invalid
+        FileNotFoundError: If file does not exist
+        OSError: If file cannot be patched
+    """
+    try:
+        # Validate path is within workspace
+        safe_path = deps.resolve_safe_path(file_path)
+
+        # Check if file exists
+        if not safe_path.exists():
+            raise FileNotFoundError(f"File not found: {file_path}")
+
+        if not safe_path.is_file():
+            raise ValueError(f"Path is not a file: {file_path}")
+
+        # Read original content
+        original_content = await anyio.Path(safe_path).read_text(encoding="utf-8")
+        original_lines = original_content.splitlines(keepends=True)
+
+        # Parse and apply the patch
+        patched_lines = _apply_unified_diff(original_lines, patch)
+
+        # Join patched lines back together
+        patched_content = "".join(patched_lines)
+
+        # Use file locking for concurrent write protection
+        lock_path = safe_path.with_suffix(safe_path.suffix + ".lock")
+
+        def _write_with_lock() -> None:
+            """Write patched content atomically with lock."""
+            with FileLock(str(lock_path), timeout=30):
+                # Write to temp file first
+                temp_fd, temp_path = tempfile.mkstemp(
+                    dir=safe_path.parent, prefix=f".{safe_path.name}.", suffix=".tmp"
+                )
+                try:
+                    # Write content to temp file
+                    with open(temp_fd, "w", encoding="utf-8") as f:
+                        f.write(patched_content)
+
+                    # Atomically rename temp file to target
+                    Path(temp_path).replace(safe_path)
+                    logger.info(f"Applied patch to {file_path} - Reason: {reason}")
+                except Exception:
+                    # Clean up temp file on error
+                    Path(temp_path).unlink(missing_ok=True)
+                    raise
+
+        # Offload blocking operations to worker thread
+        await anyio.to_thread.run_sync(_write_with_lock)
+
+        return f"Successfully applied patch to {file_path} ({len(patched_content)} chars)"
+
+    except Exception as e:
+        logger.error(f"Error applying patch to {file_path}: {e}")
+        raise
+
+
+def _apply_unified_diff(original_lines: list[str], patch: str) -> list[str]:
+    """
+    Apply a unified diff patch to lines of content.
+
+    Args:
+        original_lines: Original file lines with line endings
+        patch: Unified diff patch content
+
+    Returns:
+        Patched lines
+
+    Raises:
+        ValueError: If patch is invalid or cannot be applied
+    """
+    patch_lines = patch.splitlines()
+    if not patch_lines:
+        raise ValueError("Empty patch")
+
+    result = list(original_lines)
+
+    i = 0
+    while i < len(patch_lines):
+        line = patch_lines[i]
+
+        # Find hunk header (e.g., "@@ -1,5 +1,6 @@")
+        if line.startswith("@@"):
+            match = re.match(r"@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@", line)
+            if not match:
+                raise ValueError(f"Invalid hunk header: {line}")
+
+            line_num = int(match.group(1))
+            if line_num < 1:
+                raise ValueError(f"Invalid patch: line numbers must be >= 1, got {line_num}")
+            old_start = line_num - 1  # Convert to 0-indexed
+
+            # Extract hunk content
+            i += 1
+            hunk_old_lines: list[str] = []
+            hunk_new_lines: list[str] = []
+
+            while i < len(patch_lines) and not patch_lines[i].startswith("@@"):
+                hunk_line = patch_lines[i]
+
+                if hunk_line.startswith("-"):
+                    # Line to remove
+                    hunk_old_lines.append(hunk_line[1:] + "\n")
+                elif hunk_line.startswith("+"):
+                    # Line to add
+                    hunk_new_lines.append(hunk_line[1:] + "\n")
+                elif hunk_line.startswith(" "):
+                    # Context line (unchanged)
+                    content = hunk_line[1:] + "\n"
+                    hunk_old_lines.append(content)
+                    hunk_new_lines.append(content)
+                elif hunk_line.strip() == "":
+                    # Empty context line
+                    hunk_old_lines.append("\n")
+                    hunk_new_lines.append("\n")
+
+                i += 1
+
+            # Validate that old lines match
+            if old_start + len(hunk_old_lines) > len(result):
+                raise ValueError(
+                    f"Patch extends beyond file (line {old_start + len(hunk_old_lines)})"
+                )
+
+            # Replace old lines with new lines
+            result[old_start : old_start + len(hunk_old_lines)] = hunk_new_lines
+        else:
+            i += 1
+
+    return result
+
+
+async def search_files(
+    deps: CodingDependencies,
+    pattern: str,
+    directory: str = ".",
+    file_glob: str = "**/*",
+    max_matches: int = 100,
+) -> list[dict[str, Any]]:
+    """
+    Search for pattern in files recursively.
+
+    Args:
+        deps: Workspace dependencies and configuration
+        pattern: Regular expression pattern to search for
+        directory: Directory to search relative to workspace_root
+        file_glob: Glob pattern for files to search (default: all files)
+        max_matches: Maximum number of matches to return (default: 100)
+
+    Returns:
+        List of match dictionaries with file_path, line_number, and line_content
+
+    Raises:
+        ValueError: If path is outside workspace or pattern is invalid
+        NotADirectoryError: If path is not a directory
+    """
+    try:
+        # Validate path is within workspace
+        safe_path = deps.resolve_safe_path(directory)
+
+        if not safe_path.exists():
+            raise FileNotFoundError(f"Directory not found: {directory}")
+
+        if not safe_path.is_dir():
+            raise NotADirectoryError(f"Path is not a directory: {directory}")
+
+        # Compile regex pattern
+        try:
+            regex = re.compile(pattern)
+        except re.error as e:
+            raise ValueError(f"Invalid regex pattern: {pattern}") from e
+
+        # Search files
+        matches: list[dict[str, Any]] = []
+
+        # Get all files matching the glob pattern
+        file_paths: list[Path] = []
+        for file_path in safe_path.glob(file_glob):
+            if file_path.is_file():
+                file_paths.append(file_path)
+
+        # Search each file
+        for file_path in file_paths:
+            if len(matches) >= max_matches:
+                break
+
+            try:
+                # Skip if file is too large
+                file_size = file_path.stat().st_size
+                if file_size > deps.max_file_size_bytes:
+                    logger.debug(f"Skipping large file: {file_path}")
+                    continue
+
+                # Read file content
+                content = await anyio.Path(file_path).read_text(encoding="utf-8")
+
+                # Search each line
+                for line_num, line in enumerate(content.splitlines(), start=1):
+                    if len(matches) >= max_matches:
+                        break
+
+                    if regex.search(line):
+                        relative_path = file_path.relative_to(deps.workspace_root)
+                        matches.append(
+                            {
+                                "file_path": str(relative_path),
+                                "line_number": line_num,
+                                "line_content": line.strip(),
+                            }
+                        )
+
+            except (UnicodeDecodeError, OSError) as e:
+                # Skip files that can't be read as text
+                logger.debug(f"Skipping file {file_path}: {e}")
+                continue
+
+        logger.info(
+            f"Searched directory: {directory} with pattern '{pattern}' "
+            f"({len(matches)} matches, {len(file_paths)} files)"
+        )
+        return matches
+
+    except Exception as e:
+        logger.error(f"Error searching files in {directory}: {e}")
         raise

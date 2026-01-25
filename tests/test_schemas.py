@@ -77,11 +77,20 @@ def test_agent_run_final_kind_is_literal() -> None:
 
 def test_agent_run_deferred_creation() -> None:
     """Test creating AgentRunDeferred."""
-    deferred_reqs = {"approval_required": {"command": "rm file.txt", "reason": "destructive"}}
-    deferred = AgentRunDeferred(deferred_requests=deferred_reqs)
+    from backend.app.schemas import DeferredToolRequest
+
+    tool_call_id = fake.uuid4()
+    deferred_request = DeferredToolRequest(
+        tool_call_id=tool_call_id,
+        tool_name="execute_shell",
+        arguments={"command": "rm file.txt"},
+        reason="destructive",
+    )
+    deferred = AgentRunDeferred(deferred_requests={tool_call_id: deferred_request})
 
     assert deferred.kind == "deferred"
-    assert deferred.deferred_requests == deferred_reqs
+    assert tool_call_id in deferred.deferred_requests
+    assert deferred.deferred_requests[tool_call_id].tool_name == "execute_shell"
 
 
 def test_agent_run_deferred_kind_is_literal() -> None:
