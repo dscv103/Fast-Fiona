@@ -233,3 +233,469 @@ async def test_concurrent_writes(
     final_content = await fs.read_file(coding_deps, file_path)
     assert isinstance(final_content, str)
     assert len(final_content) > 0
+
+
+# Tests for apply_patch function
+
+
+@pytest.mark.anyio
+async def test_apply_patch_add_lines(coding_deps: CodingDependencies) -> None:
+    """Test applying a patch that adds lines."""
+    # Create a simple file
+    file_path = "patch_test.txt"
+    original_content = "line 1\nline 2\nline 3\n"
+    await fs.write_file(coding_deps, file_path, original_content, "Setup test file")
+
+    # Patch that adds a line after line 2
+    patch = """@@ -1,3 +1,4 @@
+ line 1
+ line 2
++new line
+ line 3
+"""
+
+    result = await fs.apply_patch(coding_deps, file_path, patch, "Add new line")
+
+    assert "Successfully applied patch" in result
+
+    # Verify patched content
+    patched_content = await fs.read_file(coding_deps, file_path)
+    assert patched_content == "line 1\nline 2\nnew line\nline 3\n"
+
+
+@pytest.mark.anyio
+async def test_apply_patch_remove_lines(coding_deps: CodingDependencies) -> None:
+    """Test applying a patch that removes lines."""
+    file_path = "patch_remove_test.txt"
+    original_content = "line 1\nline 2\nline 3\nline 4\n"
+    await fs.write_file(coding_deps, file_path, original_content, "Setup test file")
+
+    # Patch that removes line 2
+    patch = """@@ -1,4 +1,3 @@
+ line 1
+-line 2
+ line 3
+ line 4
+"""
+
+    result = await fs.apply_patch(coding_deps, file_path, patch, "Remove line")
+
+    assert "Successfully applied patch" in result
+
+    # Verify patched content
+    patched_content = await fs.read_file(coding_deps, file_path)
+    assert patched_content == "line 1\nline 3\nline 4\n"
+
+
+@pytest.mark.anyio
+async def test_apply_patch_modify_lines(coding_deps: CodingDependencies) -> None:
+    """Test applying a patch that modifies lines."""
+    file_path = "patch_modify_test.txt"
+    original_content = "line 1\nline 2\nline 3\n"
+    await fs.write_file(coding_deps, file_path, original_content, "Setup test file")
+
+    # Patch that modifies line 2
+    patch = """@@ -1,3 +1,3 @@
+ line 1
+-line 2
++modified line 2
+ line 3
+"""
+
+    result = await fs.apply_patch(coding_deps, file_path, patch, "Modify line")
+
+    assert "Successfully applied patch" in result
+
+    # Verify patched content
+    patched_content = await fs.read_file(coding_deps, file_path)
+    assert patched_content == "line 1\nmodified line 2\nline 3\n"
+
+
+@pytest.mark.anyio
+async def test_apply_patch_multiple_hunks(
+    coding_deps: CodingDependencies,
+) -> None:
+    """Test applying a patch with multiple hunks."""
+    file_path = "patch_multi_test.txt"
+    original_content = "line 1\nline 2\nline 3\nline 4\nline 5\nline 6\n"
+    await fs.write_file(coding_deps, file_path, original_content, "Setup test file")
+
+    # Patch with two hunks
+    patch = """@@ -1,3 +1,3 @@
+ line 1
+-line 2
++modified line 2
+ line 3
+@@ -4,3 +4,3 @@
+ line 4
+-line 5
++modified line 5
+ line 6
+"""
+
+    result = await fs.apply_patch(coding_deps, file_path, patch, "Multiple hunks")
+
+    assert "Successfully applied patch" in result
+
+    # Verify patched content
+    patched_content = await fs.read_file(coding_deps, file_path)
+    expected = "line 1\nmodified line 2\nline 3\nline 4\nmodified line 5\nline 6\n"
+    assert patched_content == expected
+
+
+@pytest.mark.anyio
+async def test_apply_patch_non_existent_file(
+    coding_deps: CodingDependencies,
+) -> None:
+    """Test that patching non-existent file fails."""
+    patch = """@@ -1,1 +1,1 @@
+-old
++new
+"""
+
+    with pytest.raises(FileNotFoundError):
+        await fs.apply_patch(
+            coding_deps,
+            fake.file_name(),
+            patch,
+            "Should fail",
+        )
+
+
+@pytest.mark.anyio
+async def test_apply_patch_empty_patch(coding_deps: CodingDependencies) -> None:
+    """Test that empty patch fails."""
+    file_path = "patch_empty_test.txt"
+    await fs.write_file(coding_deps, file_path, "content\n", "Setup test file")
+
+    with pytest.raises(ValueError, match="Empty patch"):
+        await fs.apply_patch(coding_deps, file_path, "", "Should fail")
+
+
+@pytest.mark.anyio
+async def test_apply_patch_invalid_hunk_header(
+    coding_deps: CodingDependencies,
+) -> None:
+    """Test that invalid hunk header fails."""
+    file_path = "patch_invalid_test.txt"
+    await fs.write_file(coding_deps, file_path, "content\n", "Setup test file")
+
+    # Invalid hunk header format
+    patch = """@@ invalid @@
+-old
++new
+"""
+
+    with pytest.raises(ValueError, match="Invalid hunk header"):
+        await fs.apply_patch(coding_deps, file_path, patch, "Should fail")
+
+
+@pytest.mark.anyio
+async def test_apply_patch_outside_workspace(
+    coding_deps: CodingDependencies,
+) -> None:
+    """Test that patching outside workspace is rejected."""
+    patch = """@@ -1,1 +1,1 @@
+-old
++new
+"""
+
+    with pytest.raises(ValueError, match="resolves outside workspace"):
+        await fs.apply_patch(
+            coding_deps,
+            "../outside.txt",
+            patch,
+            "Should fail",
+        )
+
+
+@pytest.mark.anyio
+async def test_apply_patch_mismatched_content(
+    coding_deps: CodingDependencies,
+) -> None:
+    """Test that patching with mismatched content fails."""
+    file_path = "patch_mismatch_test.txt"
+    # Create file with content A
+    await fs.write_file(
+        coding_deps, file_path, "line 1\nline 2\nline 3\n", "Setup test file"
+    )
+
+    # Try to apply patch expecting content B (wrong content)
+    patch = """@@ -1,3 +1,3 @@
+ wrong line 1
+-line 2
++modified
+ line 3
+"""
+
+    # Should raise ValueError about content mismatch
+    with pytest.raises(ValueError, match="does not match"):
+        await fs.apply_patch(coding_deps, file_path, patch, "Should fail")
+
+
+@pytest.mark.anyio
+async def test_apply_patch_atomic_write(
+    coding_deps: CodingDependencies,
+) -> None:
+    """Test that patch is applied atomically."""
+    file_path = "patch_atomic_test.txt"
+    original_content = "line 1\nline 2\nline 3\n"
+    await fs.write_file(coding_deps, file_path, original_content, "Setup test file")
+
+    patch = """@@ -1,3 +1,3 @@
+ line 1
+-line 2
++atomic line 2
+ line 3
+"""
+
+    result = await fs.apply_patch(coding_deps, file_path, patch, "Atomic test")
+    assert "Successfully applied patch" in result
+
+    # Verify no temp files left behind
+    workspace_root = coding_deps.workspace_root
+    temp_files = list(workspace_root.glob(f".{file_path}.*"))
+    assert len(temp_files) == 0 or all(
+        f.suffix == ".lock" for f in temp_files
+    )  # Only lock files allowed
+
+
+# Tests for search_files function
+
+
+@pytest.mark.anyio
+async def test_search_files_basic(coding_deps: CodingDependencies) -> None:
+    """Test basic file search."""
+    matches = await fs.search_files(
+        coding_deps,
+        pattern="def main",
+        directory=".",
+        file_glob="**/*.py",
+    )
+
+    assert isinstance(matches, list)
+    assert len(matches) > 0
+
+    # Check match structure
+    match = matches[0]
+    assert "file_path" in match
+    assert "line_number" in match
+    assert "line_content" in match
+    assert isinstance(match["line_number"], int)
+    assert "def main" in match["line_content"]
+
+
+@pytest.mark.anyio
+async def test_search_files_regex_pattern(
+    coding_deps: CodingDependencies,
+) -> None:
+    """Test search with regex pattern."""
+    # Create test file with known import statements
+    file_path = f"test_regex_{fake.uuid4()}.py"
+    content = "import os\nimport sys\nfrom pathlib import Path\n"
+    await fs.write_file(coding_deps, file_path, content, "Test regex setup")
+
+    matches = await fs.search_files(
+        coding_deps,
+        pattern=r"import\s+\w+",
+        directory=".",
+        file_glob="**/*.py",
+    )
+
+    assert isinstance(matches, list)
+    assert len(matches) > 0
+
+    # Verify matches contain import statements
+    for match in matches[:5]:  # Check first 5 matches
+        assert "import" in match["line_content"]
+
+
+@pytest.mark.anyio
+async def test_search_files_in_subdirectory(
+    coding_deps: CodingDependencies,
+) -> None:
+    """Test searching in specific subdirectory."""
+    matches = await fs.search_files(
+        coding_deps,
+        pattern="def ",
+        directory="src",
+        file_glob="**/*.py",
+    )
+
+    assert isinstance(matches, list)
+
+    # All matches should be from src directory
+    for match in matches:
+        assert match["file_path"].startswith("src")
+
+
+@pytest.mark.anyio
+async def test_search_files_no_matches(coding_deps: CodingDependencies) -> None:
+    """Test search with no matches."""
+    matches = await fs.search_files(
+        coding_deps,
+        pattern=fake.uuid4(),  # Random UUID unlikely to match
+        directory=".",
+        file_glob="**/*.py",
+    )
+
+    assert isinstance(matches, list)
+    assert len(matches) == 0
+
+
+@pytest.mark.anyio
+async def test_search_files_max_matches(
+    coding_deps: CodingDependencies,
+) -> None:
+    """Test that max_matches limit is enforced."""
+    matches = await fs.search_files(
+        coding_deps,
+        pattern=r"\w+",  # Matches almost everything
+        directory=".",
+        file_glob="**/*.py",
+        max_matches=5,
+    )
+
+    assert isinstance(matches, list)
+    assert len(matches) <= 5
+
+
+@pytest.mark.anyio
+async def test_search_files_max_matches_validation(
+    coding_deps: CodingDependencies,
+) -> None:
+    """Test that max_matches validation rejects out of range values."""
+    # Test max_matches too high
+    with pytest.raises(ValueError, match="max_matches must be between"):
+        await fs.search_files(
+            coding_deps,
+            pattern="test",
+            directory=".",
+            max_matches=999999,
+        )
+
+    # Test max_matches too low
+    with pytest.raises(ValueError, match="max_matches must be between"):
+        await fs.search_files(
+            coding_deps,
+            pattern="test",
+            directory=".",
+            max_matches=0,
+        )
+
+
+@pytest.mark.anyio
+async def test_search_files_invalid_regex(
+    coding_deps: CodingDependencies,
+) -> None:
+    """Test that invalid regex pattern fails."""
+    with pytest.raises(ValueError, match="Invalid regex pattern"):
+        await fs.search_files(
+            coding_deps,
+            pattern="[invalid(regex",  # Invalid regex
+            directory=".",
+        )
+
+
+@pytest.mark.anyio
+async def test_search_files_non_existent_directory(
+    coding_deps: CodingDependencies,
+) -> None:
+    """Test searching in non-existent directory."""
+    with pytest.raises(FileNotFoundError):
+        await fs.search_files(
+            coding_deps,
+            pattern="test",
+            directory=fake.uuid4(),
+        )
+
+
+@pytest.mark.anyio
+async def test_search_files_outside_workspace(
+    coding_deps: CodingDependencies,
+) -> None:
+    """Test that searching outside workspace is rejected."""
+    with pytest.raises(ValueError, match="resolves outside workspace"):
+        await fs.search_files(
+            coding_deps,
+            pattern="test",
+            directory="..",
+        )
+
+
+@pytest.mark.anyio
+async def test_search_files_not_directory(
+    coding_deps: CodingDependencies,
+) -> None:
+    """Test that searching a file fails."""
+    with pytest.raises(NotADirectoryError):
+        await fs.search_files(
+            coding_deps,
+            pattern="test",
+            directory="README.md",
+        )
+
+
+@pytest.mark.anyio
+async def test_search_files_with_custom_glob(
+    coding_deps: CodingDependencies,
+) -> None:
+    """Test search with custom file glob."""
+    # Create some test files with known content
+    test_content = f"unique_test_string_{fake.uuid4()}"
+    file1 = f"test_search_{fake.uuid4()}.txt"
+    file2 = f"test_search_{fake.uuid4()}.py"
+
+    await fs.write_file(coding_deps, file1, test_content, "Test search setup")
+    await fs.write_file(coding_deps, file2, test_content, "Test search setup")
+
+    # Search only .txt files
+    matches_txt = await fs.search_files(
+        coding_deps,
+        pattern=test_content,
+        directory=".",
+        file_glob="**/*.txt",
+    )
+
+    # Search only .py files
+    matches_py = await fs.search_files(
+        coding_deps,
+        pattern=test_content,
+        directory=".",
+        file_glob="**/*.py",
+    )
+
+    # Verify .txt search found the .txt file
+    txt_files = [m["file_path"] for m in matches_txt if test_content in m["line_content"]]
+    assert any(file1 in f for f in txt_files)
+
+    # Verify .py search found the .py file
+    py_files = [m["file_path"] for m in matches_py if test_content in m["line_content"]]
+    assert any(file2 in f for f in py_files)
+
+
+@pytest.mark.anyio
+async def test_search_files_line_numbers(
+    coding_deps: CodingDependencies,
+) -> None:
+    """Test that line numbers are accurate."""
+    # Create a test file with known content
+    file_path = f"test_line_numbers_{fake.uuid4()}.txt"
+    content = "line 1\nline 2\nMATCH HERE\nline 4\nANOTHER MATCH\n"
+    await fs.write_file(coding_deps, file_path, content, "Test line numbers")
+
+    matches = await fs.search_files(
+        coding_deps,
+        pattern="MATCH",
+        directory=".",
+        file_glob="**/*.txt",
+    )
+
+    # Filter to our test file
+    our_matches = [m for m in matches if file_path in m["file_path"]]
+
+    assert len(our_matches) == 2
+    assert our_matches[0]["line_number"] == 3
+    assert our_matches[1]["line_number"] == 5
+    assert "MATCH HERE" in our_matches[0]["line_content"]
+    assert "ANOTHER MATCH" in our_matches[1]["line_content"]

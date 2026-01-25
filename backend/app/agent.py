@@ -1,24 +1,34 @@
 """
-Pydantic AI Agent Definition.
+Tool executor for coding agent.
 
-This module would define the coding agent using Pydantic AI.
-Since pydantic-ai is not a core dependency, this serves as documentation
-for how the agent would be structured.
+This module provides a tool execution orchestrator that handles all coding
+operations (filesystem, git, shell) with HITL approval flow integration.
 
-Example usage with pydantic-ai:
-    from pydantic_ai import Agent, RunContext
+Future integration with pydantic-ai:
+    When pydantic-ai is added as a dependency, the ToolExecutor methods can be
+    wrapped as pydantic-ai tool decorators:
 
-    from backend.app.deps import CodingDependencies
-    from backend.app.tools import fs, shell
+    @coder_agent.tool
+    async def read_file(ctx: RunContext[CodingDependencies], file_path: str) -> str:
+        executor = ToolExecutor(deps=ctx.deps, session_id=ctx.deps.session_id)
+        return await executor.read_file(file_path)
+"""
+from __future__ import annotations
 
-    # Define the agent with Claude 3.5 Sonnet
-    coder_agent = Agent(
-        'anthropic:claude-3-5-sonnet-latest',
-        deps_type=CodingDependencies,
-        result_type=str,
-        system_prompt='''You are an expert software engineer assistant.
+import logging
+from typing import Any
 
-You have access to filesystem and shell tools to help with coding tasks.
+import attr
+
+from backend.app.deps import CodingDependencies
+from backend.app.tools import fs, git, shell
+
+logger = logging.getLogger(__name__)
+
+# System prompt for LLM integration (future use with pydantic-ai)
+SYSTEM_PROMPT = """You are an expert software engineer assistant.
+
+You have access to filesystem, git, and shell tools to help with coding tasks.
 Always explain your reasoning before making changes.
 When modifying files, provide clear descriptions of what and why.
 Follow best practices and maintain code quality.
@@ -27,41 +37,113 @@ Available tools:
 - read_file: Read file contents from the workspace
 - write_file: Write content to a file in the workspace
 - list_files: List files in a directory
+- apply_patch: Apply a unified diff patch to a file
+- search_files: Search for pattern in files recursively
 - execute_shell: Run shell commands (with restrictions)
+- git_status: Get git repository status
+- git_diff: Get git diff output
 
 Security constraints:
 - All file operations are sandboxed to the workspace root
 - Shell commands are restricted to an allow-list
 - Destructive commands require approval
 - Network access is controlled
+- Path traversal attacks are prevented
 
 Always work safely and respect the sandbox boundaries.
-'''
-    )
+"""
 
-    # Register filesystem tools
-    @coder_agent.tool
-    async def read_file(
-        ctx: RunContext[CodingDependencies], file_path: str
-    ) -> str:
-        '''Read a file from the workspace.
+
+@attr.define
+class ApprovalRequired(Exception):
+    """
+    Exception raised when a tool operation requires human approval.
+
+    This exception captures the details of the pending operation for HITL flow.
+
+    Attributes:
+        tool_name: Name of the tool requiring approval
+        arguments: Arguments passed to the tool
+        reason: Human-readable explanation of why approval is required
+    """
+
+    tool_name: str
+    arguments: dict[str, Any]
+    reason: str
+
+    def __str__(self) -> str:
+        """Format approval request message."""
+        return (
+            f"Approval required for {self.tool_name}: {self.reason}\n"
+            f"Arguments: {self.arguments}"
+        )
+
+
+@attr.define
+class ToolExecutor:
+    """
+    Orchestrates tool execution with HITL approval flow.
+
+    This class provides async methods for all available coding tools,
+    handling approval flow and consistent result formatting.
+
+    Attributes:
+        deps: Workspace dependencies and configuration
+        session_id: Current session identifier
+
+    Example:
+        executor = ToolExecutor(
+            deps=CodingDependencies(workspace_root=Path("/workspace")),
+            session_id="session-123"
+        )
+
+        # Read a file
+        content = await executor.read_file("src/main.py")
+
+        # Write with approval handling
+        try:
+            result = await executor.write_file(
+                file_path="src/main.py",
+                content=new_content,
+                reason="Fix bug in login function"
+            )
+        except ApprovalRequired as e:
+            # Present approval request to human
+            logger.info(f"Approval needed: {e}")
+    """
+
+    deps: CodingDependencies
+    session_id: str
+
+    # Filesystem operations
+
+    async def read_file(self, file_path: str) -> str:
+        """
+        Read file contents from the workspace.
 
         Args:
             file_path: Path relative to workspace root
 
         Returns:
             File contents as string
-        '''
-        return await fs.read_file(ctx.deps, file_path)
 
-    @coder_agent.tool
-    async def write_file(
-        ctx: RunContext[CodingDependencies],
-        file_path: str,
-        content: str,
-        reason: str
-    ) -> str:
-        '''Write content to a file in the workspace.
+        Raises:
+            ValueError: If path is outside workspace
+            FileNotFoundError: If file does not exist
+            OSError: If file is too large or cannot be read
+
+        Example with pydantic-ai:
+            @coder_agent.tool
+            async def read_file(ctx: RunContext[CodingDependencies], file_path: str) -> str:
+                executor = ToolExecutor(deps=ctx.deps, session_id=ctx.deps.session_id)
+                return await executor.read_file(file_path)
+        """
+        logger.info(f"[{self.session_id}] Reading file: {file_path}")
+        return await fs.read_file(self.deps, file_path)
+
+    async def write_file(self, file_path: str, content: str, reason: str) -> str:
+        """
+        Write content to a file in the workspace.
 
         Args:
             file_path: Path relative to workspace root
@@ -70,69 +152,275 @@ Always work safely and respect the sandbox boundaries.
 
         Returns:
             Success message
-        '''
-        return await fs.write_file(ctx.deps, file_path, content, reason)
 
-    @coder_agent.tool
-    async def list_files(
-        ctx: RunContext[CodingDependencies], directory: str = "."
-    ) -> list[str]:
-        '''List files in a directory.
+        Raises:
+            ValueError: If path is outside workspace
+            OSError: If file cannot be written
+
+        Example with pydantic-ai:
+            @coder_agent.tool
+            async def write_file(
+                ctx: RunContext[CodingDependencies],
+                file_path: str,
+                content: str,
+                reason: str
+            ) -> str:
+                executor = ToolExecutor(deps=ctx.deps, session_id=ctx.deps.session_id)
+                return await executor.write_file(file_path, content, reason)
+        """
+        logger.info(f"[{self.session_id}] Writing file: {file_path} - {reason}")
+        return await fs.write_file(self.deps, file_path, content, reason)
+
+    async def list_files(self, directory: str = ".") -> list[str]:
+        """
+        List files in a directory.
 
         Args:
-            directory: Directory path relative to workspace root
+            directory: Directory path relative to workspace root (default: ".")
 
         Returns:
-            List of relative file paths
-        '''
-        return await fs.list_files(ctx.deps, directory)
+            List of relative file paths sorted alphabetically
 
-    @coder_agent.tool
+        Raises:
+            ValueError: If path is outside workspace
+            NotADirectoryError: If path is not a directory
+
+        Example with pydantic-ai:
+            @coder_agent.tool
+            async def list_files(
+                ctx: RunContext[CodingDependencies],
+                directory: str = "."
+            ) -> list[str]:
+                executor = ToolExecutor(deps=ctx.deps, session_id=ctx.deps.session_id)
+                return await executor.list_files(directory)
+        """
+        logger.info(f"[{self.session_id}] Listing files in: {directory}")
+        return await fs.list_files(self.deps, directory)
+
+    async def apply_patch(self, file_path: str, patch: str, reason: str) -> str:
+        """
+        Apply a unified diff patch to a file.
+
+        Args:
+            file_path: Path to file relative to workspace root
+            patch: Unified diff patch content
+            reason: Explanation for the patch operation
+
+        Returns:
+            Success message
+
+        Raises:
+            ValueError: If path is outside workspace or patch is invalid
+            FileNotFoundError: If file does not exist
+            OSError: If file cannot be patched
+
+        Example with pydantic-ai:
+            @coder_agent.tool
+            async def apply_patch(
+                ctx: RunContext[CodingDependencies],
+                file_path: str,
+                patch: str,
+                reason: str
+            ) -> str:
+                executor = ToolExecutor(deps=ctx.deps, session_id=ctx.deps.session_id)
+                return await executor.apply_patch(file_path, patch, reason)
+        """
+        logger.info(f"[{self.session_id}] Applying patch to: {file_path} - {reason}")
+        return await fs.apply_patch(self.deps, file_path, patch, reason)
+
+    async def search_files(
+        self,
+        pattern: str,
+        directory: str = ".",
+        file_glob: str = "**/*",
+        max_matches: int = 100,
+    ) -> list[dict[str, Any]]:
+        """
+        Search for pattern in files recursively.
+
+        Args:
+            pattern: Regular expression pattern to search for
+            directory: Directory to search relative to workspace_root (default: ".")
+            file_glob: Glob pattern for files to search (default: "**/*")
+            max_matches: Maximum number of matches to return (default: 100)
+
+        Returns:
+            List of match dictionaries with file_path, line_number, and line_content
+
+        Raises:
+            ValueError: If path is outside workspace or pattern is invalid
+            NotADirectoryError: If path is not a directory
+
+        Example with pydantic-ai:
+            @coder_agent.tool
+            async def search_files(
+                ctx: RunContext[CodingDependencies],
+                pattern: str,
+                directory: str = ".",
+                file_glob: str = "**/*",
+                max_matches: int = 100,
+            ) -> list[dict[str, Any]]:
+                executor = ToolExecutor(deps=ctx.deps, session_id=ctx.deps.session_id)
+                return await executor.search_files(pattern, directory, file_glob, max_matches)
+        """
+        logger.info(
+            f"[{self.session_id}] Searching files in {directory} "
+            f"for pattern: {pattern} (glob: {file_glob})"
+        )
+        return await fs.search_files(self.deps, pattern, directory, file_glob, max_matches)
+
+    # Shell operations
+
     async def execute_shell(
-        ctx: RunContext[CodingDependencies],
+        self,
         command: str,
         timeout_sec: int = 900,
         cwd: str = ".",
+        allow_network: bool = False,
     ) -> str:
-        '''Execute a shell command in the workspace.
+        """
+        Execute a shell command in the workspace.
 
         Args:
             command: Shell command to execute
-            timeout_sec: Timeout in seconds
-            cwd: Working directory relative to workspace root
+            timeout_sec: Timeout in seconds (default: 900)
+            cwd: Working directory relative to workspace root (default: ".")
+            allow_network: Whether to allow network access (default: False)
 
         Returns:
-            Command output (stdout/stderr combined with exit code)
-        '''
-        result = await shell.execute_shell(
-            ctx.deps, command, timeout_sec, cwd
+            Formatted command output with stdout, stderr, and exit code
+
+        Raises:
+            ValueError: If command is not allowed or path is outside workspace
+            ApprovalRequired: If command requires human approval
+            PermissionError: If command requires approval (converted to ApprovalRequired)
+
+        Example with pydantic-ai:
+            @coder_agent.tool
+            async def execute_shell(
+                ctx: RunContext[CodingDependencies],
+                command: str,
+                timeout_sec: int = 900,
+                cwd: str = ".",
+            ) -> str:
+                executor = ToolExecutor(deps=ctx.deps, session_id=ctx.deps.session_id)
+                return await executor.execute_shell(command, timeout_sec, cwd)
+        """
+        logger.info(
+            f"[{self.session_id}] Executing command in {cwd}: {command} "
+            f"(timeout: {timeout_sec}s, network: {allow_network})"
         )
 
-        if result.timed_out:
-            return f"TIMEOUT: {result.stderr}"
+        try:
+            result = await shell.execute_shell(
+                self.deps, command, timeout_sec, cwd, allow_network
+            )
 
-        output_lines = []
-        if result.stdout:
-            output_lines.append("STDOUT:")
-            output_lines.append(result.stdout)
-        if result.stderr:
-            output_lines.append("STDERR:")
-            output_lines.append(result.stderr)
-        output_lines.append(f"EXIT CODE: {result.exit_code}")
+            # Format output
+            if result.timed_out:
+                return f"TIMEOUT: {result.stderr}"
 
-        return "\\n".join(output_lines)
+            output_lines = []
+            if result.stdout:
+                output_lines.append("STDOUT:")
+                output_lines.append(result.stdout)
+            if result.stderr:
+                output_lines.append("STDERR:")
+                output_lines.append(result.stderr)
+            output_lines.append(f"EXIT CODE: {result.exit_code}")
 
+            return "\n".join(output_lines)
 
-    # Usage example:
-    async def run_agent(prompt: str, workspace_root: Path) -> str:
-        '''Run the coding agent with a prompt.'''
-        deps = CodingDependencies(
-            workspace_root=workspace_root,
-            session_id="example-session"
+        except PermissionError as e:
+            # Convert PermissionError to ApprovalRequired for HITL flow
+            raise ApprovalRequired(
+                tool_name="execute_shell",
+                arguments={
+                    "command": command,
+                    "timeout_sec": timeout_sec,
+                    "cwd": cwd,
+                    "allow_network": allow_network,
+                },
+                reason=str(e),
+            ) from e
+
+    # Git operations
+
+    async def git_status(self, cwd: str = ".") -> dict[str, Any]:
+        """
+        Get git repository status.
+
+        Args:
+            cwd: Working directory relative to workspace root (default: ".")
+
+        Returns:
+            Dictionary with repository status including:
+            - is_repository: Whether directory is a git repository
+            - changed: List of changed files (unstaged)
+            - staged: List of staged files
+            - untracked: List of untracked files
+            - error: Error message if operation failed
+
+        Example with pydantic-ai:
+            @coder_agent.tool
+            async def git_status(
+                ctx: RunContext[CodingDependencies],
+                cwd: str = "."
+            ) -> dict[str, Any]:
+                executor = ToolExecutor(deps=ctx.deps, session_id=ctx.deps.session_id)
+                return await executor.git_status(cwd)
+        """
+        logger.info(f"[{self.session_id}] Getting git status in: {cwd}")
+        status = await git.git_status(self.deps, cwd)
+
+        # Convert attrs object to dict for serialization
+        return {
+            "is_repository": status.is_repository,
+            "changed": status.changed,
+            "staged": status.staged,
+            "untracked": status.untracked,
+            "error": status.error,
+        }
+
+    async def git_diff(
+        self,
+        cwd: str = ".",
+        ref1: str | None = None,
+        ref2: str | None = None,
+        file_path: str | None = None,
+    ) -> str:
+        """
+        Get git diff output.
+
+        By default, shows uncommitted changes (both staged and unstaged).
+        Can also compare between specific refs.
+
+        Args:
+            cwd: Working directory relative to workspace root (default: ".")
+            ref1: First ref to compare (e.g., "HEAD", "main", commit hash)
+            ref2: Second ref to compare (optional, defaults to working tree)
+            file_path: Specific file to diff (optional)
+
+        Returns:
+            Diff output as string, or error message
+
+        Raises:
+            ValueError: If working directory is outside workspace
+
+        Example with pydantic-ai:
+            @coder_agent.tool
+            async def git_diff(
+                ctx: RunContext[CodingDependencies],
+                cwd: str = ".",
+                ref1: str | None = None,
+                ref2: str | None = None,
+                file_path: str | None = None,
+            ) -> str:
+                executor = ToolExecutor(deps=ctx.deps, session_id=ctx.deps.session_id)
+                return await executor.git_diff(cwd, ref1, ref2, file_path)
+        """
+        logger.info(
+            f"[{self.session_id}] Getting git diff in: {cwd} "
+            f"(ref1: {ref1}, ref2: {ref2}, file: {file_path})"
         )
-
-        result = await coder_agent.run(prompt, deps=deps)
-        return result.data
-"""
-
-# Agent would be defined here when pydantic-ai is added as dependency
+        return await git.git_diff(self.deps, cwd, ref1, ref2, file_path)

@@ -1,0 +1,536 @@
+"""Tests for git tools."""
+
+from __future__ import annotations
+
+import pytest
+from faker import Faker
+
+from backend.app.deps import CodingDependencies
+from backend.app.tools import fs, git
+
+fake = Faker()
+
+
+@pytest.fixture
+async def git_repo(coding_deps: CodingDependencies) -> CodingDependencies:
+    """
+    Initialize a git repository in the temporary workspace.
+
+    Args:
+        coding_deps: Coding dependencies with temp workspace
+
+    Returns:
+        CodingDependencies with initialized git repo
+    """
+    import anyio
+
+    # Initialize git repo
+    await anyio.run_process(
+        ["git", "init"],
+        cwd=coding_deps.workspace_root,
+        check=True,
+    )
+
+    # Configure git user (required for commits)
+    await anyio.run_process(
+        ["git", "config", "user.name", "Test User"],
+        cwd=coding_deps.workspace_root,
+        check=True,
+    )
+    await anyio.run_process(
+        ["git", "config", "user.email", "test@example.com"],
+        cwd=coding_deps.workspace_root,
+        check=True,
+    )
+
+    # Initial commit of existing files
+    await anyio.run_process(
+        ["git", "add", "."],
+        cwd=coding_deps.workspace_root,
+        check=True,
+    )
+    await anyio.run_process(
+        ["git", "commit", "-m", "Initial commit"],
+        cwd=coding_deps.workspace_root,
+        check=True,
+    )
+
+    return coding_deps
+
+
+# Tests for git_status function
+
+
+@pytest.mark.anyio
+async def test_git_status_clean_repo(git_repo: CodingDependencies) -> None:
+    """Test git status on clean repository."""
+    status = await git.git_status(git_repo)
+
+    assert status.is_repository is True
+    assert len(status.changed) == 0
+    assert len(status.staged) == 0
+    assert len(status.untracked) == 0
+    assert status.error is None
+
+
+@pytest.mark.anyio
+async def test_git_status_with_unstaged_changes(
+    git_repo: CodingDependencies,
+) -> None:
+    """Test git status with unstaged changes."""
+    # Modify an existing file directly (bypass file locking to avoid .lock files)
+    readme_path = git_repo.workspace_root / "README.md"
+    new_content = fake.text()
+    readme_path.write_text(new_content)
+
+    status = await git.git_status(git_repo)
+
+    assert status.is_repository is True
+    assert "README.md" in status.changed
+    assert len(status.staged) == 0
+    assert status.error is None
+
+
+@pytest.mark.anyio
+async def test_git_status_with_staged_changes(
+    git_repo: CodingDependencies,
+) -> None:
+    """Test git status with staged changes."""
+    import anyio
+
+    # Modify and stage a file (write directly to avoid lock files)
+    readme_path = git_repo.workspace_root / "README.md"
+    readme_path.write_text(fake.text())
+
+    # Stage the change
+    await anyio.run_process(
+        ["git", "add", "README.md"],
+        cwd=git_repo.workspace_root,
+        check=True,
+    )
+
+    status = await git.git_status(git_repo)
+
+    assert status.is_repository is True
+    assert "README.md" in status.staged
+    assert len(status.changed) == 0
+    assert status.error is None
+
+
+@pytest.mark.anyio
+async def test_git_status_with_untracked_files(
+    git_repo: CodingDependencies,
+) -> None:
+    """Test git status with untracked files."""
+    # Create a new file (write directly to avoid lock files)
+    new_file = f"untracked_{fake.uuid4()}.txt"
+    (git_repo.workspace_root / new_file).write_text(fake.text())
+
+    status = await git.git_status(git_repo)
+
+    assert status.is_repository is True
+    assert new_file in status.untracked
+    assert len(status.changed) == 0
+    assert len(status.staged) == 0
+    assert status.error is None
+
+
+@pytest.mark.anyio
+async def test_git_status_mixed_changes(git_repo: CodingDependencies) -> None:
+    """Test git status with mixed changes (staged, unstaged, untracked)."""
+    import anyio
+
+    # Create staged change (modify and stage)
+    readme_path = git_repo.workspace_root / "README.md"
+    readme_path.write_text(fake.text())
+    await anyio.run_process(
+        ["git", "add", "README.md"],
+        cwd=git_repo.workspace_root,
+        check=True,
+    )
+
+    # Create unstaged change
+    main_path = git_repo.workspace_root / "src" / "main.py"
+    main_path.write_text(fake.text())
+
+    # Create untracked file
+    new_file = f"untracked_{fake.uuid4()}.txt"
+    (git_repo.workspace_root / new_file).write_text(fake.text())
+
+    status = await git.git_status(git_repo)
+
+    assert status.is_repository is True
+    assert "README.md" in status.staged
+    assert "src/main.py" in status.changed
+    assert new_file in status.untracked
+    assert status.error is None
+
+
+@pytest.mark.anyio
+async def test_git_status_non_git_directory(
+    coding_deps: CodingDependencies,
+) -> None:
+    """Test git status on non-git directory."""
+    status = await git.git_status(coding_deps)
+
+    assert status.is_repository is False
+    assert len(status.changed) == 0
+    assert len(status.staged) == 0
+    assert len(status.untracked) == 0
+    assert status.error is not None
+    assert "not a git repository" in status.error.lower()
+
+
+@pytest.mark.anyio
+async def test_git_status_in_subdirectory(git_repo: CodingDependencies) -> None:
+    """Test git status from subdirectory."""
+    # Create change in subdirectory directly (bypass file locking)
+    main_path = git_repo.workspace_root / "src" / "main.py"
+    main_path.write_text(fake.text())
+
+    # Get status from subdirectory
+    status = await git.git_status(git_repo, cwd="src")
+
+    assert status.is_repository is True
+    assert "src/main.py" in status.changed
+    assert status.error is None
+
+
+@pytest.mark.anyio
+async def test_git_status_invalid_directory(
+    git_repo: CodingDependencies,
+) -> None:
+    """Test git status with invalid working directory."""
+    status = await git.git_status(git_repo, cwd=fake.uuid4())
+
+    assert status.is_repository is False
+    assert status.error is not None
+    assert "not a directory" in status.error
+
+
+@pytest.mark.anyio
+async def test_git_status_directory_is_file(
+    git_repo: CodingDependencies,
+) -> None:
+    """Test git status when cwd is a file."""
+    status = await git.git_status(git_repo, cwd="README.md")
+
+    assert status.is_repository is False
+    assert status.error is not None
+    assert "not a directory" in status.error
+
+
+@pytest.mark.anyio
+async def test_git_status_outside_workspace(
+    git_repo: CodingDependencies,
+) -> None:
+    """Test that git status outside workspace is rejected."""
+    status = await git.git_status(git_repo, cwd="..")
+
+    assert status.is_repository is False
+    assert status.error is not None
+    assert "outside workspace" in status.error.lower()
+
+
+# Tests for git_diff function
+
+
+@pytest.mark.anyio
+async def test_git_diff_no_changes(git_repo: CodingDependencies) -> None:
+    """Test git diff with no changes."""
+    diff = await git.git_diff(git_repo)
+
+    assert isinstance(diff, str)
+    assert "No changes to show" in diff
+
+
+@pytest.mark.anyio
+async def test_git_diff_unstaged_changes(git_repo: CodingDependencies) -> None:
+    """Test git diff with unstaged changes."""
+    # Modify a file
+    original_content = await fs.read_file(git_repo, "README.md")
+    new_content = original_content + f"\n\nAdded line: {fake.sentence()}\n"
+    await fs.write_file(git_repo, "README.md", new_content, "Test modification")
+
+    diff = await git.git_diff(git_repo)
+
+    assert isinstance(diff, str)
+    assert "Unstaged Changes" in diff
+    assert "README.md" in diff
+    assert "Added line" in diff
+    assert "+++" in diff  # Unified diff format markers
+    assert "---" in diff
+
+
+@pytest.mark.anyio
+async def test_git_diff_staged_changes(git_repo: CodingDependencies) -> None:
+    """Test git diff with staged changes."""
+    import anyio
+
+    # Modify and stage a file
+    original_content = await fs.read_file(git_repo, "README.md")
+    new_content = original_content + f"\n\nStaged line: {fake.sentence()}\n"
+    await fs.write_file(git_repo, "README.md", new_content, "Test modification")
+
+    # Stage the change
+    await anyio.run_process(
+        ["git", "add", "README.md"],
+        cwd=git_repo.workspace_root,
+        check=True,
+    )
+
+    diff = await git.git_diff(git_repo)
+
+    assert isinstance(diff, str)
+    assert "Staged Changes" in diff
+    assert "README.md" in diff
+    assert "Staged line" in diff
+
+
+@pytest.mark.anyio
+async def test_git_diff_mixed_changes(git_repo: CodingDependencies) -> None:
+    """Test git diff with both staged and unstaged changes."""
+    import anyio
+
+    # Modify and stage a file
+    original = await fs.read_file(git_repo, "README.md")
+    staged_content = original + f"\n\nStaged: {fake.sentence()}\n"
+    await fs.write_file(git_repo, "README.md", staged_content, "Staged mod")
+    await anyio.run_process(
+        ["git", "add", "README.md"],
+        cwd=git_repo.workspace_root,
+        check=True,
+    )
+
+    # Add more unstaged changes
+    unstaged_content = staged_content + f"\nUnstaged: {fake.sentence()}\n"
+    await fs.write_file(git_repo, "README.md", unstaged_content, "Unstaged mod")
+
+    diff = await git.git_diff(git_repo)
+
+    assert isinstance(diff, str)
+    assert "Staged Changes" in diff
+    assert "Unstaged Changes" in diff
+    assert "README.md" in diff
+
+
+@pytest.mark.anyio
+async def test_git_diff_specific_file(git_repo: CodingDependencies) -> None:
+    """Test git diff for specific file."""
+    # Modify multiple files
+    await fs.write_file(git_repo, "README.md", fake.text(), "Modify README")
+    await fs.write_file(git_repo, "src/main.py", fake.text(), "Modify main")
+
+    # Get diff for specific file
+    diff = await git.git_diff(git_repo, file_path="README.md")
+
+    assert isinstance(diff, str)
+    assert "README.md" in diff
+    # src/main.py should not be in this diff
+    assert "src/main.py" not in diff or "No changes" in diff
+
+
+@pytest.mark.anyio
+async def test_git_diff_between_commits(git_repo: CodingDependencies) -> None:
+    """Test git diff between commits."""
+    import anyio
+
+    # Create a second commit
+    modification = f"\n\nSecond commit: {fake.sentence()}\n"
+    original = await fs.read_file(git_repo, "README.md")
+    await fs.write_file(git_repo, "README.md", original + modification, "Modify")
+    await anyio.run_process(
+        ["git", "add", "README.md"],
+        cwd=git_repo.workspace_root,
+        check=True,
+    )
+    await anyio.run_process(
+        ["git", "commit", "-m", "Second commit"],
+        cwd=git_repo.workspace_root,
+        check=True,
+    )
+
+    # Diff between HEAD and HEAD~1
+    diff = await git.git_diff(git_repo, ref1="HEAD~1", ref2="HEAD")
+
+    assert isinstance(diff, str)
+    assert "README.md" in diff
+    assert "Second commit" in diff
+    # Should not have staged/unstaged headers when comparing refs
+    assert "Staged Changes" not in diff
+    assert "Unstaged Changes" not in diff
+
+
+@pytest.mark.anyio
+async def test_git_diff_with_ref(git_repo: CodingDependencies) -> None:
+    """Test git diff from specific ref to working tree."""
+    # Modify file without committing
+    original = await fs.read_file(git_repo, "README.md")
+    new_content = original + f"\n\nUncommitted: {fake.sentence()}\n"
+    await fs.write_file(git_repo, "README.md", new_content, "Test modification")
+
+    # Diff from HEAD to working tree
+    diff = await git.git_diff(git_repo, ref1="HEAD")
+
+    assert isinstance(diff, str)
+    assert "README.md" in diff
+    assert "Uncommitted" in diff
+
+
+@pytest.mark.anyio
+async def test_git_diff_non_git_directory(
+    coding_deps: CodingDependencies,
+) -> None:
+    """Test git diff on non-git directory."""
+    diff = await git.git_diff(coding_deps)
+
+    assert isinstance(diff, str)
+    assert "Error" in diff
+    # Git error messages may vary, check for either common error message
+    assert ("not a git repository" in diff.lower() or "unknown option" in diff.lower())
+
+
+@pytest.mark.anyio
+async def test_git_diff_in_subdirectory(git_repo: CodingDependencies) -> None:
+    """Test git diff from subdirectory."""
+    # Modify file in subdirectory
+    await fs.write_file(
+        git_repo, "src/main.py", fake.text(), "Modify in subdir"
+    )
+
+    # Get diff from subdirectory
+    diff = await git.git_diff(git_repo, cwd="src")
+
+    assert isinstance(diff, str)
+    assert "src/main.py" in diff
+
+
+@pytest.mark.anyio
+async def test_git_diff_invalid_directory(
+    git_repo: CodingDependencies,
+) -> None:
+    """Test git diff with invalid working directory."""
+    diff = await git.git_diff(git_repo, cwd=fake.uuid4())
+
+    assert isinstance(diff, str)
+    assert "Error" in diff
+    assert "not a directory" in diff
+
+
+@pytest.mark.anyio
+async def test_git_diff_directory_is_file(
+    git_repo: CodingDependencies,
+) -> None:
+    """Test git diff when cwd is a file."""
+    diff = await git.git_diff(git_repo, cwd="README.md")
+
+    assert isinstance(diff, str)
+    assert "Error" in diff
+    assert "not a directory" in diff
+
+
+@pytest.mark.anyio
+async def test_git_diff_outside_workspace(
+    git_repo: CodingDependencies,
+) -> None:
+    """Test that git diff outside workspace is rejected."""
+    with pytest.raises(ValueError, match="resolves outside workspace"):
+        await git.git_diff(git_repo, cwd="..")
+
+
+@pytest.mark.anyio
+async def test_git_diff_nonexistent_file(git_repo: CodingDependencies) -> None:
+    """Test git diff for nonexistent file."""
+    diff = await git.git_diff(git_repo, file_path=fake.file_name())
+
+    assert isinstance(diff, str)
+    # Git doesn't error for nonexistent files, just shows no changes
+    assert "No changes" in diff or diff == ""
+
+
+@pytest.mark.anyio
+async def test_git_diff_invalid_ref(git_repo: CodingDependencies) -> None:
+    """Test git diff with invalid ref."""
+    diff = await git.git_diff(git_repo, ref1=fake.uuid4())
+
+    assert isinstance(diff, str)
+    assert "Error" in diff
+
+
+@pytest.mark.anyio
+async def test_git_diff_unified_format(git_repo: CodingDependencies) -> None:
+    """Test that git diff returns unified diff format."""
+    # Create a known change
+    await fs.write_file(
+        git_repo,
+        "test_diff.txt",
+        "line 1\nline 2\nline 3\n",
+        "Create test file",
+    )
+
+    import anyio
+
+    await anyio.run_process(
+        ["git", "add", "test_diff.txt"],
+        cwd=git_repo.workspace_root,
+        check=True,
+    )
+    await anyio.run_process(
+        ["git", "commit", "-m", "Add test file"],
+        cwd=git_repo.workspace_root,
+        check=True,
+    )
+
+    # Modify the file
+    await fs.write_file(
+        git_repo,
+        "test_diff.txt",
+        "line 1\nmodified line 2\nline 3\n",
+        "Modify test file",
+    )
+
+    diff = await git.git_diff(git_repo, file_path="test_diff.txt")
+
+    assert isinstance(diff, str)
+    # Check for unified diff format markers
+    assert "@@" in diff  # Hunk header
+    assert "-line 2" in diff  # Removed line
+    assert "+modified line 2" in diff  # Added line
+
+
+@pytest.mark.anyio
+async def test_git_diff_new_file(git_repo: CodingDependencies) -> None:
+    """Test git diff for newly added file."""
+    import anyio
+
+    # Create and stage a new file
+    new_file = f"new_file_{fake.uuid4()}.txt"
+    content = fake.text()
+    await fs.write_file(git_repo, new_file, content, "Create new file")
+    await anyio.run_process(
+        ["git", "add", new_file],
+        cwd=git_repo.workspace_root,
+        check=True,
+    )
+
+    diff = await git.git_diff(git_repo)
+
+    assert isinstance(diff, str)
+    assert "Staged Changes" in diff
+    assert new_file in diff
+    # New file should show all lines as additions
+    assert "+++" in diff
+
+
+@pytest.mark.anyio
+async def test_git_diff_deleted_file(git_repo: CodingDependencies) -> None:
+    """Test git diff for deleted file."""
+
+    # Delete a tracked file
+    file_to_delete = git_repo.workspace_root / "src" / "__init__.py"
+    file_to_delete.unlink()
+
+    diff = await git.git_diff(git_repo)
+
+    assert isinstance(diff, str)
+    assert "src/__init__.py" in diff or "Unstaged Changes" in diff
