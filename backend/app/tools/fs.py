@@ -306,9 +306,7 @@ def _apply_unified_diff(original_lines: list[str], patch: str) -> list[str]:
             # Validate that patch content matches current file content
             current_segment = result[old_start : old_start + len(hunk_old_lines)]
             if current_segment != hunk_old_lines:
-                raise ValueError(
-                    f"Patch hunk does not match file content at line {old_start + 1}"
-                )
+                raise ValueError(f"Patch hunk does not match file content at line {old_start + 1}")
 
             # Replace old lines with new lines
             result[old_start : old_start + len(hunk_old_lines)] = hunk_new_lines

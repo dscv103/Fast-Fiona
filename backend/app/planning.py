@@ -1,0 +1,465 @@
+"""
+CodePlan-style repository-level planning models.
+
+This module provides structured, machine-readable plan artifacts that
+drive tool execution in the workspace. Plans are persisted in the session
+store so each subsequent tool call can reference the current step.
+
+The planning system supports:
+- Plan-only mode: Generate a plan without executing
+- Plan+execute mode: Generate and execute the plan step by step
+- Progressive status updates for edge cases (failing tests, lint errors, etc.)
+
+Example:
+    from backend.app.planning import Plan, PlanStep, PlanStatus, StepAction
+
+    # Create a plan
+    plan = Plan(
+        plan_id="plan_abc123",
+        session_id="session_xyz",
+        title="Add user authentication",
+        steps=[
+            PlanStep(
+                step_id="step_1",
+                action=StepAction.create_file,
+                file_path="src/auth.py",
+                description="Create authentication module",
+            ),
+            PlanStep(
+                step_id="step_2",
+                action=StepAction.run_command,
+                command="pytest tests/test_auth.py",
+                description="Run authentication tests",
+            ),
+        ],
+    )
+"""
+
+from __future__ import annotations
+
+import logging
+from datetime import datetime
+from enum import Enum
+from typing import Any, Literal
+
+from pydantic import BaseModel, Field
+
+logger = logging.getLogger(__name__)
+
+
+class PlanStatus(str, Enum):
+    """
+    Status of a plan or plan step.
+
+    Attributes:
+        pending: Not yet started
+        in_progress: Currently executing
+        completed: Successfully finished
+        failed: Execution failed (may be recoverable)
+        blocked: Cannot proceed (e.g., missing dependency, approval needed)
+        skipped: Intentionally not executed
+    """
+
+    pending = "pending"
+    in_progress = "in_progress"
+    completed = "completed"
+    failed = "failed"
+    blocked = "blocked"
+    skipped = "skipped"
+
+
+class StepAction(str, Enum):
+    """
+    Types of actions a plan step can perform.
+
+    Attributes:
+        create_file: Create a new file
+        modify_file: Modify an existing file
+        delete_file: Delete a file (requires approval)
+        run_command: Execute a shell command
+        run_tests: Run test suite (pytest, etc.)
+        run_linter: Run linter (ruff, mypy, etc.)
+        git_operation: Git command (status, diff, etc.)
+        validate: Validation check (file exists, content matches, etc.)
+    """
+
+    create_file = "create_file"
+    modify_file = "modify_file"
+    delete_file = "delete_file"
+    run_command = "run_command"
+    run_tests = "run_tests"
+    run_linter = "run_linter"
+    git_operation = "git_operation"
+    validate = "validate"
+
+
+class PlanStep(BaseModel):
+    """
+    A single step in a coding plan.
+
+    Each step represents an atomic operation that can be executed,
+    validated, and potentially rolled back.
+
+    Attributes:
+        step_id: Unique identifier for this step
+        action: Type of action to perform
+        description: Human-readable description
+        file_path: Target file (for file operations)
+        content: File content or patch (for file operations)
+        command: Shell command (for command operations)
+        expected_exit_code: Expected exit code (for command operations)
+        validation: Validation criteria (optional)
+        stop_on_failure: Whether to stop plan execution on failure
+        requires_approval: Whether step requires human approval
+        status: Current execution status
+        result: Execution result or error message
+        started_at: When execution started
+        completed_at: When execution completed
+        depends_on: List of step IDs this step depends on
+    """
+
+    step_id: str
+    action: StepAction
+    description: str
+    file_path: str | None = None
+    content: str | None = None
+    command: str | None = None
+    expected_exit_code: int = 0
+    validation: str | None = None
+    stop_on_failure: bool = True
+    requires_approval: bool = False
+    status: PlanStatus = PlanStatus.pending
+    result: str | None = None
+    started_at: datetime | None = None
+    completed_at: datetime | None = None
+    depends_on: list[str] = Field(default_factory=list)
+
+    def mark_started(self) -> None:
+        """Mark the step as started."""
+        self.status = PlanStatus.in_progress
+        self.started_at = datetime.now()
+
+    def mark_completed(self, result: str | None = None) -> None:
+        """
+        Mark the step as successfully completed.
+
+        Args:
+            result: Optional result message
+        """
+        self.status = PlanStatus.completed
+        self.completed_at = datetime.now()
+        self.result = result
+
+    def mark_failed(self, error: str) -> None:
+        """
+        Mark the step as failed.
+
+        Args:
+            error: Error message describing the failure
+        """
+        self.status = PlanStatus.failed
+        self.completed_at = datetime.now()
+        self.result = error
+
+    def mark_blocked(self, reason: str) -> None:
+        """
+        Mark the step as blocked.
+
+        Args:
+            reason: Reason why the step is blocked
+        """
+        self.status = PlanStatus.blocked
+        self.result = reason
+
+    def mark_skipped(self, reason: str | None = None) -> None:
+        """
+        Mark the step as skipped.
+
+        Args:
+            reason: Optional reason for skipping
+        """
+        self.status = PlanStatus.skipped
+        self.completed_at = datetime.now()
+        self.result = reason
+
+
+class Plan(BaseModel):
+    """
+    A complete coding plan with multiple steps.
+
+    The plan maintains state across tool calls and tracks progress
+    through the steps. It supports both plan-only and plan+execute modes.
+
+    Attributes:
+        plan_id: Unique identifier for this plan
+        session_id: Session this plan belongs to
+        title: Short title describing the plan
+        description: Detailed description of what the plan accomplishes
+        steps: Ordered list of plan steps
+        status: Overall plan status
+        current_step_index: Index of the currently executing step
+        created_at: When the plan was created
+        updated_at: When the plan was last updated
+        error_message: Overall error if plan failed
+        metadata: Additional metadata (e.g., source issue, PR number)
+    """
+
+    plan_id: str
+    session_id: str
+    title: str
+    description: str | None = None
+    steps: list[PlanStep] = Field(default_factory=list)
+    status: PlanStatus = PlanStatus.pending
+    current_step_index: int = 0
+    created_at: datetime = Field(default_factory=datetime.now)
+    updated_at: datetime = Field(default_factory=datetime.now)
+    error_message: str | None = None
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+    def get_current_step(self) -> PlanStep | None:
+        """
+        Get the current step to execute.
+
+        Returns:
+            Current PlanStep or None if no more steps
+        """
+        if 0 <= self.current_step_index < len(self.steps):
+            return self.steps[self.current_step_index]
+        return None
+
+    def get_step_by_id(self, step_id: str) -> PlanStep | None:
+        """
+        Get a step by its ID.
+
+        Args:
+            step_id: The step identifier
+
+        Returns:
+            PlanStep or None if not found
+        """
+        for step in self.steps:
+            if step.step_id == step_id:
+                return step
+        return None
+
+    def advance_to_next_step(self) -> PlanStep | None:
+        """
+        Advance to the next step.
+
+        Returns:
+            Next PlanStep or None if plan is complete
+        """
+        self.current_step_index += 1
+        self.updated_at = datetime.now()
+        return self.get_current_step()
+
+    def mark_started(self) -> None:
+        """Mark the plan as started."""
+        self.status = PlanStatus.in_progress
+        self.updated_at = datetime.now()
+
+    def mark_completed(self) -> None:
+        """Mark the plan as completed."""
+        self.status = PlanStatus.completed
+        self.updated_at = datetime.now()
+
+    def mark_failed(self, error: str) -> None:
+        """
+        Mark the plan as failed.
+
+        Args:
+            error: Error message describing the failure
+        """
+        self.status = PlanStatus.failed
+        self.error_message = error
+        self.updated_at = datetime.now()
+
+    def mark_blocked(self, reason: str) -> None:
+        """
+        Mark the plan as blocked.
+
+        Args:
+            reason: Reason why the plan is blocked
+        """
+        self.status = PlanStatus.blocked
+        self.error_message = reason
+        self.updated_at = datetime.now()
+
+    def get_pending_steps(self) -> list[PlanStep]:
+        """
+        Get all pending steps.
+
+        Returns:
+            List of steps with pending status
+        """
+        return [s for s in self.steps if s.status == PlanStatus.pending]
+
+    def get_completed_steps(self) -> list[PlanStep]:
+        """
+        Get all completed steps.
+
+        Returns:
+            List of steps with completed status
+        """
+        return [s for s in self.steps if s.status == PlanStatus.completed]
+
+    def get_failed_steps(self) -> list[PlanStep]:
+        """
+        Get all failed steps.
+
+        Returns:
+            List of steps with failed status
+        """
+        return [s for s in self.steps if s.status == PlanStatus.failed]
+
+    def get_progress(self) -> dict[str, int]:
+        """
+        Get progress summary.
+
+        Returns:
+            Dictionary with counts of steps by status
+        """
+        return {
+            "total": len(self.steps),
+            "pending": len([s for s in self.steps if s.status == PlanStatus.pending]),
+            "in_progress": len([s for s in self.steps if s.status == PlanStatus.in_progress]),
+            "completed": len([s for s in self.steps if s.status == PlanStatus.completed]),
+            "failed": len([s for s in self.steps if s.status == PlanStatus.failed]),
+            "blocked": len([s for s in self.steps if s.status == PlanStatus.blocked]),
+            "skipped": len([s for s in self.steps if s.status == PlanStatus.skipped]),
+        }
+
+    def is_complete(self) -> bool:
+        """
+        Check if the plan is complete (all steps finished).
+
+        Returns:
+            True if all steps are in a terminal state
+        """
+        terminal_statuses = {
+            PlanStatus.completed,
+            PlanStatus.failed,
+            PlanStatus.skipped,
+        }
+        return all(s.status in terminal_statuses for s in self.steps)
+
+    def can_proceed(self) -> bool:
+        """
+        Check if the plan can proceed to the next step.
+
+        Returns:
+            True if there are pending steps and no blocking failures
+        """
+        if self.status in {PlanStatus.failed, PlanStatus.blocked}:
+            return False
+
+        current = self.get_current_step()
+        if current is None:
+            return False
+
+        # Check dependencies
+        for dep_id in current.depends_on:
+            dep_step = self.get_step_by_id(dep_id)
+            if dep_step is None:
+                return False
+            if dep_step.status != PlanStatus.completed:
+                return False
+
+        return True
+
+    def add_step(self, step: PlanStep) -> None:
+        """
+        Add a step to the plan.
+
+        Args:
+            step: The step to add
+        """
+        self.steps.append(step)
+        self.updated_at = datetime.now()
+
+    def update_step(self, step_id: str, **kwargs: Any) -> bool:
+        """
+        Update a step's attributes.
+
+        Args:
+            step_id: The step identifier
+            **kwargs: Attributes to update
+
+        Returns:
+            True if step was found and updated and the update passed validation.
+        """
+        step = self.get_step_by_id(step_id)
+        if step is None:
+            return False
+
+        try:
+            # Use Pydantic's validated update mechanism to avoid silently
+            # setting invalid values on the nested PlanStep instance.
+            updated_step = step.model_copy(update=kwargs)
+        except Exception:
+            logger.exception("Failed to update plan step %s with %r", step_id, kwargs)
+            return False
+
+        # Replace the existing step in the list with the validated copy.
+        for idx, existing_step in enumerate(self.steps):
+            if existing_step is step:
+                self.steps[idx] = updated_step
+                break
+
+        self.updated_at = datetime.now()
+        return True
+
+
+class PlanExecutionMode(str, Enum):
+    """
+    Execution mode for plan processing.
+
+    Attributes:
+        plan_only: Generate plan without executing
+        plan_and_execute: Generate and execute the plan
+        execute_step: Execute a single step
+        continue_plan: Continue executing from current step
+    """
+
+    plan_only = "plan_only"
+    plan_and_execute = "plan_and_execute"
+    execute_step = "execute_step"
+    continue_plan = "continue_plan"
+
+
+class PlanRequest(BaseModel):
+    """
+    Request to create or execute a plan.
+
+    Attributes:
+        prompt: Natural language description of what to accomplish
+        mode: Execution mode
+        plan_id: Existing plan ID (for continue/execute_step modes)
+        step_id: Specific step to execute (for execute_step mode)
+    """
+
+    prompt: str
+    mode: PlanExecutionMode = PlanExecutionMode.plan_only
+    plan_id: str | None = None
+    step_id: str | None = None
+
+
+class PlanResponse(BaseModel):
+    """
+    Response from plan operations.
+
+    Attributes:
+        kind: Response type (plan, step_result, error)
+        plan: The plan (for plan_only mode or initial creation)
+        step_result: Result of step execution (for execute modes)
+        message: Human-readable message
+        requires_approval: Whether approval is needed to continue
+        pending_approval_step_id: Step ID requiring approval
+    """
+
+    kind: Literal["plan", "step_result", "error"] = "plan"
+    plan: Plan | None = None
+    step_result: dict[str, Any] | None = None
+    message: str | None = None
+    requires_approval: bool = False
+    pending_approval_step_id: str | None = None

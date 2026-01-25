@@ -13,6 +13,7 @@ Future integration with pydantic-ai:
         executor = ToolExecutor(deps=ctx.deps, session_id=ctx.deps.session_id)
         return await executor.read_file(file_path)
 """
+
 from __future__ import annotations
 
 import logging
@@ -312,9 +313,7 @@ class ToolExecutor:
         )
 
         try:
-            result = await shell.execute_shell(
-                self.deps, command, timeout_sec, cwd, allow_network
-            )
+            result = await shell.execute_shell(self.deps, command, timeout_sec, cwd, allow_network)
 
             # Format output
             if result.timed_out:
