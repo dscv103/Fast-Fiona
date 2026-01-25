@@ -56,7 +56,9 @@ class DocumentGenerator:
         )
 
         # Add custom filters
-        env.filters["pascal_case"] = lambda s: "".join(word.capitalize() for word in str(s).split("_"))
+        env.filters["pascal_case"] = lambda s: "".join(
+            word.capitalize() for word in str(s).split("_")
+        )
 
         return env
 
