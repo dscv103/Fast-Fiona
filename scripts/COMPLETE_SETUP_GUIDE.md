@@ -180,6 +180,9 @@ Step 3: Install Dependencies
 
    # For CI/CD doc generation only
    pip install jinja2 pyyaml
+
+   # Install pre-commit hooks for linting/formatting
+   pre-commit install
    ```
 
 Step 4: Configure CI/CD (Optional)
