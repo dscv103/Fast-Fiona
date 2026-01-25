@@ -7,14 +7,106 @@ and structured result handling.
 
 from __future__ import annotations
 
+import asyncio
+import functools
 import logging
+from collections.abc import Callable
+from typing import Any
 
 import anyio
 import attr
+from cachetools import TTLCache
+from cachetools.keys import hashkey
 
 from backend.app.deps import CodingDependencies
 
 logger = logging.getLogger(__name__)
+
+# Module-level cache for git status (maxsize=50 entries, ttl=5 seconds)
+_git_status_cache: TTLCache[tuple[Any, ...], Any] = TTLCache(maxsize=50, ttl=5)
+
+# Lock for async-safe cache access (coordinates coroutines on the same event loop)
+_git_status_cache_lock = asyncio.Lock()
+
+
+def _async_cached(
+    cache: TTLCache[tuple[Any, ...], Any],
+    key: Callable[..., tuple[Any, ...]],
+    lock: asyncio.Lock,
+) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
+    """
+    Decorator for caching async functions with TTLCache using single-flight pattern.
+
+    The standard cachetools @cached decorator caches the coroutine object,
+    not the result. This decorator properly caches the awaited result.
+
+    Uses an asyncio.Lock and single-flight pattern to prevent duplicate work:
+    when multiple coroutines request the same key concurrently, only one
+    executes the function while others wait for and share the result.
+
+    Note: Cached objects are returned directly (not copied). If you need to
+    modify returned data, make a copy first to avoid corrupting the cache.
+
+    Args:
+        cache: TTLCache instance to use for caching
+        key: Function to generate cache key from arguments
+        lock: asyncio.Lock for async-safe access
+
+    Returns:
+        Decorated async function with caching
+    """
+    # Track in-flight computations per key to ensure single-flight behavior
+    in_flight: dict[tuple[Any, ...], asyncio.Future[Any]] = {}
+
+    def decorator(func: Callable[..., Any]) -> Callable[..., Any]:
+        @functools.wraps(func)
+        async def wrapper(*args: Any, **kwargs: Any) -> Any:
+            k = key(*args, **kwargs)
+
+            # First, attempt to get a cached value or join an in-flight computation
+            async with lock:
+                try:
+                    return cache[k]
+                except KeyError:
+                    # No cached value; check if there is an in-flight computation
+                    fut = in_flight.get(k)
+                    if fut is None:
+                        # This caller becomes the leader for this key
+                        loop = asyncio.get_running_loop()
+                        fut = loop.create_future()
+                        in_flight[k] = fut
+                        is_leader = True
+                    else:
+                        # Another coroutine is already computing this key
+                        is_leader = False
+
+            if not is_leader:
+                # Follower: wait for the in-flight computation to complete
+                return await fut
+
+            # Leader: execute the function outside the lock to avoid blocking others
+            try:
+                result = await func(*args, **kwargs)
+            except Exception as exc:
+                # On error, propagate the exception to any waiters and clean up
+                async with lock:
+                    if not fut.done():
+                        fut.set_exception(exc)
+                    in_flight.pop(k, None)
+                raise
+            else:
+                # On success, store in cache, fulfill the future, and clean up
+                async with lock:
+                    cache[k] = result
+                    if not fut.done():
+                        fut.set_result(result)
+                    in_flight.pop(k, None)
+                return result
+
+        return wrapper
+
+    return decorator
+
 
 __all__ = ["GitStatus", "git_status", "git_diff"]
 
@@ -73,15 +165,23 @@ def _parse_porcelain_status(output: str) -> tuple[list[str], list[str], list[str
     return staged, changed, untracked
 
 
+@_async_cached(
+    _git_status_cache,
+    key=lambda deps, cwd=".": hashkey(str(deps.workspace_root), cwd),
+    lock=_git_status_cache_lock,
+)
 async def git_status(
     deps: CodingDependencies,
     cwd: str = ".",
 ) -> GitStatus:
     """
-    Get git repository status.
+    Get git repository status (cached for 5 seconds).
 
     Executes `git status --porcelain` to get machine-readable status and
     returns structured information about changed, staged, and untracked files.
+
+    Results are cached for 5 seconds based on workspace_root and cwd to
+    prevent redundant subprocess calls during agent operations.
 
     Args:
         deps: Workspace dependencies and configuration
