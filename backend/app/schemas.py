@@ -2,7 +2,7 @@
 Pydantic request/response models for the coding agent API.
 
 This module defines the data models for API requests and responses using Pydantic
-for validation and serialization.
+for validation and serialization. Also includes Result type pattern for error handling.
 """
 
 from __future__ import annotations
@@ -10,7 +10,69 @@ from __future__ import annotations
 from enum import Enum
 from typing import Any, Literal, Self
 
+import attr
 from pydantic import BaseModel, Field, model_validator
+
+# Result type pattern for typed error handling
+# -----------------------------------------------------------------------------
+# These types provide a standardized way to handle success/failure cases
+# without relying on exceptions or string formatting for error detection.
+
+
+@attr.define(frozen=True)
+class Success[T]:
+    """
+    Represents a successful result containing a value.
+
+    Attributes:
+        value: The successful result value
+
+    Example:
+        result = Success(value="command output")
+        if isinstance(result, Success):
+            print(result.value)
+    """
+
+    value: T
+
+    def is_success(self) -> bool:
+        """Return True since this is a successful result."""
+        return True
+
+    def is_failure(self) -> bool:
+        """Return False since this is a successful result."""
+        return False
+
+
+@attr.define(frozen=True)
+class Failure[E]:
+    """
+    Represents a failed result containing an error.
+
+    Attributes:
+        error: The error information
+
+    Example:
+        result = Failure(error="TIMEOUT: command timed out")
+        if isinstance(result, Failure):
+            print(result.error)
+    """
+
+    error: E
+
+    def is_success(self) -> bool:
+        """Return False since this is a failed result."""
+        return False
+
+    def is_failure(self) -> bool:
+        """Return True since this is a failed result."""
+        return True
+
+
+# Type alias for Result[T, E] = Success[T] | Failure[E]
+# Usage: Result[str, str] means Success[str] | Failure[str]
+type Result[T, E] = Success[T] | Failure[E]
+
 
 # Constants for default limits
 DEFAULT_MAX_SEARCH_MATCHES = 100
