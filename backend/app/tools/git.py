@@ -7,16 +7,90 @@ and structured result handling.
 
 from __future__ import annotations
 
+import asyncio
+import functools
 import logging
+from collections.abc import Callable
+from typing import Any, TypeVar
 
 import anyio
 import attr
+from cachetools import TTLCache
+from cachetools.keys import hashkey
 
 from backend.app.deps import CodingDependencies
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["GitStatus", "git_status", "git_diff"]
+# Type variable for async function return type
+T = TypeVar("T")
+
+# Module-level cache for git status (maxsize=50 entries, ttl=5 seconds)
+_git_status_cache: TTLCache[tuple[Any, ...], Any] = TTLCache(maxsize=50, ttl=5)
+
+# Lock for thread-safe cache access
+_git_status_cache_lock = asyncio.Lock()
+
+
+def _async_cached(
+    cache: TTLCache[tuple[Any, ...], Any],
+    key: Callable[..., tuple[Any, ...]],
+    lock: asyncio.Lock,
+) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
+    """
+    Decorator for caching async functions with TTLCache.
+
+    The standard cachetools @cached decorator caches the coroutine object,
+    not the result. This decorator properly caches the awaited result.
+
+    Uses an asyncio.Lock to prevent race conditions when multiple coroutines
+    access the cache concurrently.
+
+    Note: Cached objects are returned directly (not copied). If you need to
+    modify returned data, make a copy first to avoid corrupting the cache.
+
+    Args:
+        cache: TTLCache instance to use for caching
+        key: Function to generate cache key from arguments
+        lock: asyncio.Lock for thread-safe access
+
+    Returns:
+        Decorated async function with caching
+    """
+
+    def decorator(func: Callable[..., Any]) -> Callable[..., Any]:
+        @functools.wraps(func)
+        async def wrapper(*args: Any, **kwargs: Any) -> Any:
+            k = key(*args, **kwargs)
+
+            # Check cache first (with lock for thread-safety)
+            async with lock:
+                try:
+                    return cache[k]
+                except KeyError:
+                    pass
+
+            # Execute function outside lock to allow concurrent fetches
+            # for different keys
+            result = await func(*args, **kwargs)
+
+            # Store result in cache (with lock)
+            async with lock:
+                # Double-check in case another coroutine populated the cache
+                if k not in cache:
+                    cache[k] = result
+                else:
+                    # Return the cached result to ensure consistency
+                    result = cache[k]
+
+            return result
+
+        return wrapper
+
+    return decorator
+
+
+__all__ = ["GitStatus", "git_status", "git_diff", "_git_status_cache"]
 
 
 @attr.define
@@ -73,15 +147,23 @@ def _parse_porcelain_status(output: str) -> tuple[list[str], list[str], list[str
     return staged, changed, untracked
 
 
+@_async_cached(
+    _git_status_cache,
+    key=lambda deps, cwd=".": hashkey(str(deps.workspace_root), cwd),
+    lock=_git_status_cache_lock,
+)
 async def git_status(
     deps: CodingDependencies,
     cwd: str = ".",
 ) -> GitStatus:
     """
-    Get git repository status.
+    Get git repository status (cached for 5 seconds).
 
     Executes `git status --porcelain` to get machine-readable status and
     returns structured information about changed, staged, and untracked files.
+
+    Results are cached for 5 seconds based on workspace_root and cwd to
+    prevent redundant subprocess calls during agent operations.
 
     Args:
         deps: Workspace dependencies and configuration

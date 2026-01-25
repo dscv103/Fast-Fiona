@@ -232,6 +232,141 @@ async def test_git_status_outside_workspace(
     assert "outside workspace" in status.error.lower()
 
 
+# Tests for git_status caching
+
+
+@pytest.mark.anyio
+async def test_git_status_caching(git_repo: CodingDependencies) -> None:
+    """Test that git_status returns cached results for same workspace/cwd."""
+    import time
+
+    # Clear cache before test
+    git._git_status_cache.clear()
+
+    # First call - cache miss
+    result1 = await git.git_status(git_repo)
+
+    # Second call - should be cache hit (instant)
+    start = time.time()
+    result2 = await git.git_status(git_repo)
+    elapsed = time.time() - start
+
+    # Results should be identical
+    assert result1.is_repository == result2.is_repository
+    assert result1.changed == result2.changed
+    assert result1.staged == result2.staged
+    assert result1.untracked == result2.untracked
+
+    # Cached call should be nearly instant (< 10ms)
+    assert elapsed < 0.01, f"Cached call took {elapsed}s, expected < 0.01s"
+
+    # Verify cache has an entry
+    assert len(git._git_status_cache) > 0
+
+
+@pytest.mark.anyio
+async def test_git_status_cache_isolation_by_cwd(
+    git_repo: CodingDependencies,
+) -> None:
+    """Test that cache is isolated by cwd parameter."""
+    # Clear cache before test
+    git._git_status_cache.clear()
+
+    # Call with different cwd values
+    result_root = await git.git_status(git_repo, cwd=".")
+    result_src = await git.git_status(git_repo, cwd="src")
+
+    # Both should succeed
+    assert result_root.is_repository is True
+    assert result_src.is_repository is True
+
+    # Cache should have 2 entries (one for each cwd)
+    assert len(git._git_status_cache) == 2
+
+
+@pytest.mark.anyio
+async def test_git_status_cache_isolation_by_workspace(
+    coding_deps: CodingDependencies,
+    tmp_path_factory: pytest.TempPathFactory,
+) -> None:
+    """Test that cache is isolated by workspace_root."""
+    import anyio
+
+    # Clear cache before test
+    git._git_status_cache.clear()
+
+    # Create a second workspace with git repo
+    workspace2 = tmp_path_factory.mktemp("workspace2")
+    (workspace2 / "README.md").write_text("# Second workspace")
+    await anyio.run_process(["git", "init"], cwd=workspace2, check=True)
+    await anyio.run_process(
+        ["git", "config", "user.name", "Test User"],
+        cwd=workspace2,
+        check=True,
+    )
+    await anyio.run_process(
+        ["git", "config", "user.email", "test@example.com"],
+        cwd=workspace2,
+        check=True,
+    )
+    await anyio.run_process(["git", "add", "."], cwd=workspace2, check=True)
+    await anyio.run_process(
+        ["git", "commit", "-m", "Initial"],
+        cwd=workspace2,
+        check=True,
+    )
+
+    deps2 = CodingDependencies(workspace_root=workspace2)
+
+    # Initialize git in first workspace
+    await anyio.run_process(["git", "init"], cwd=coding_deps.workspace_root, check=True)
+    await anyio.run_process(
+        ["git", "config", "user.name", "Test User"],
+        cwd=coding_deps.workspace_root,
+        check=True,
+    )
+    await anyio.run_process(
+        ["git", "config", "user.email", "test@example.com"],
+        cwd=coding_deps.workspace_root,
+        check=True,
+    )
+    await anyio.run_process(["git", "add", "."], cwd=coding_deps.workspace_root, check=True)
+    await anyio.run_process(
+        ["git", "commit", "-m", "Initial"],
+        cwd=coding_deps.workspace_root,
+        check=True,
+    )
+
+    # Call git_status on both workspaces
+    result1 = await git.git_status(coding_deps)
+    result2 = await git.git_status(deps2)
+
+    # Both should succeed
+    assert result1.is_repository is True
+    assert result2.is_repository is True
+
+    # Cache should have 2 entries (one for each workspace)
+    assert len(git._git_status_cache) == 2
+
+
+@pytest.mark.anyio
+async def test_git_status_cache_returns_same_object(
+    git_repo: CodingDependencies,
+) -> None:
+    """Test that cached calls return the exact same object."""
+    # Clear cache before test
+    git._git_status_cache.clear()
+
+    # First call - cache miss
+    result1 = await git.git_status(git_repo)
+
+    # Second call - should return same cached object
+    result2 = await git.git_status(git_repo)
+
+    # Should be the exact same object (identity check)
+    assert result1 is result2
+
+
 # Tests for git_diff function
 
 
@@ -387,16 +522,14 @@ async def test_git_diff_non_git_directory(
     assert isinstance(diff, str)
     assert "Error" in diff
     # Git error messages may vary, check for either common error message
-    assert ("not a git repository" in diff.lower() or "unknown option" in diff.lower())
+    assert "not a git repository" in diff.lower() or "unknown option" in diff.lower()
 
 
 @pytest.mark.anyio
 async def test_git_diff_in_subdirectory(git_repo: CodingDependencies) -> None:
     """Test git diff from subdirectory."""
     # Modify file in subdirectory
-    await fs.write_file(
-        git_repo, "src/main.py", fake.text(), "Modify in subdir"
-    )
+    await fs.write_file(git_repo, "src/main.py", fake.text(), "Modify in subdir")
 
     # Get diff from subdirectory
     diff = await git.git_diff(git_repo, cwd="src")
