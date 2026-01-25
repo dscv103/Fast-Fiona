@@ -30,6 +30,8 @@ class Session:
         pending_approvals: Tool requests pending approval (tool_call_id -> request data)
         completed_tool_calls: Tool call IDs that have been executed
         state: Current session state
+        plans: Dictionary of plan_id -> Plan for this session
+        active_plan_id: Currently active plan ID (if any)
     """
 
     session_id: str
@@ -39,11 +41,13 @@ class Session:
     pending_approvals: dict[str, Any] = attr.field(factory=dict)
     completed_tool_calls: set[str] = attr.field(factory=set)
     state: str = attr.field(default="active")
+    plans: dict[str, Any] = attr.field(factory=dict)
+    active_plan_id: str | None = attr.field(default=None)
 
     @state.validator
     def _validate_state(self, attribute: attr.Attribute, value: str) -> None:
         """Validate that state is one of the allowed values."""
-        allowed_states = {"active", "waiting_approval", "completed"}
+        allowed_states = {"active", "waiting_approval", "completed", "planning", "executing_plan"}
         if value not in allowed_states:
             raise ValueError(f"Invalid state '{value}'. Must be one of {allowed_states}")
 
@@ -265,6 +269,172 @@ class SessionStore:
         """
         with self._lock:
             return len(self._sessions)
+
+    # Plan management methods
+
+    def store_plan(self, session_id: str, plan_id: str, plan_data: dict[str, Any]) -> None:
+        """
+        Store a plan in the session.
+
+        Args:
+            session_id: Session identifier
+            plan_id: Plan identifier
+            plan_data: Plan data as dictionary
+
+        Raises:
+            ValueError: If session does not exist
+        """
+        with self._lock:
+            session = self._sessions.get(session_id)
+            if not session:
+                raise ValueError(f"Session not found: {session_id}")
+
+            session.plans[plan_id] = plan_data
+            session.last_activity = datetime.now()
+            logger.info(f"Stored plan {plan_id} in session {session_id}")
+
+    def get_plan(self, session_id: str, plan_id: str) -> dict[str, Any] | None:
+        """
+        Get a plan from the session.
+
+        Args:
+            session_id: Session identifier
+            plan_id: Plan identifier
+
+        Returns:
+            Plan data as dictionary or None if not found
+        """
+        with self._lock:
+            session = self._sessions.get(session_id)
+            if not session:
+                logger.debug(f"Session not found: {session_id}")
+                return None
+
+            plan = session.plans.get(plan_id)
+            if plan:
+                session.last_activity = datetime.now()
+            return plan
+
+    def update_plan(self, session_id: str, plan_id: str, plan_data: dict[str, Any]) -> bool:
+        """
+        Update a plan in the session.
+
+        Args:
+            session_id: Session identifier
+            plan_id: Plan identifier
+            plan_data: Updated plan data
+
+        Returns:
+            True if plan was found and updated, False otherwise
+        """
+        with self._lock:
+            session = self._sessions.get(session_id)
+            if not session:
+                logger.debug(f"Session not found: {session_id}")
+                return False
+
+            if plan_id not in session.plans:
+                logger.debug(f"Plan not found: {plan_id}")
+                return False
+
+            session.plans[plan_id] = plan_data
+            session.last_activity = datetime.now()
+            logger.debug(f"Updated plan {plan_id} in session {session_id}")
+            return True
+
+    def list_plans(self, session_id: str) -> list[str]:
+        """
+        List all plan IDs in a session.
+
+        Args:
+            session_id: Session identifier
+
+        Returns:
+            List of plan IDs
+        """
+        with self._lock:
+            session = self._sessions.get(session_id)
+            if not session:
+                return []
+
+            return list(session.plans.keys())
+
+    def delete_plan(self, session_id: str, plan_id: str) -> bool:
+        """
+        Delete a plan from the session.
+
+        Args:
+            session_id: Session identifier
+            plan_id: Plan identifier
+
+        Returns:
+            True if plan was found and deleted, False otherwise
+        """
+        with self._lock:
+            session = self._sessions.get(session_id)
+            if not session:
+                return False
+
+            if plan_id not in session.plans:
+                return False
+
+            del session.plans[plan_id]
+            session.last_activity = datetime.now()
+
+            # Clear active plan if it was deleted
+            if session.active_plan_id == plan_id:
+                session.active_plan_id = None
+
+            logger.info(f"Deleted plan {plan_id} from session {session_id}")
+            return True
+
+    def set_active_plan(self, session_id: str, plan_id: str | None) -> bool:
+        """
+        Set the active plan for a session.
+
+        Args:
+            session_id: Session identifier
+            plan_id: Plan identifier to set as active, or None to clear
+
+        Returns:
+            True if session was found and updated, False otherwise
+        """
+        with self._lock:
+            session = self._sessions.get(session_id)
+            if not session:
+                return False
+
+            if plan_id is not None and plan_id not in session.plans:
+                logger.warning(f"Plan {plan_id} not found in session {session_id}")
+                return False
+
+            session.active_plan_id = plan_id
+            session.last_activity = datetime.now()
+
+            if plan_id:
+                session.state = "executing_plan"
+            else:
+                session.state = "active"
+
+            logger.debug(f"Set active plan to {plan_id} in session {session_id}")
+            return True
+
+    def get_active_plan(self, session_id: str) -> dict[str, Any] | None:
+        """
+        Get the active plan for a session.
+
+        Args:
+            session_id: Session identifier
+
+        Returns:
+            Active plan data or None if no active plan
+        """
+        with self._lock:
+            session = self._sessions.get(session_id)
+            if not session or not session.active_plan_id:
+                return None
+
+            return session.plans.get(session.active_plan_id)
 
 
 # Global singleton instance

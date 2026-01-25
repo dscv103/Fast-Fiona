@@ -7,6 +7,7 @@ for validation and serialization.
 
 from __future__ import annotations
 
+from enum import Enum
 from typing import Any, Literal, Self
 
 from pydantic import BaseModel, Field, model_validator
@@ -16,6 +17,21 @@ DEFAULT_MAX_SEARCH_MATCHES = 100
 DEFAULT_MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024  # 10 MB
 
 
+class ExecutionMode(str, Enum):
+    """
+    Execution mode for agent requests.
+
+    Attributes:
+        execute: Normal execution mode (default)
+        plan_only: Generate a plan without executing
+        plan_and_execute: Generate and execute the plan
+    """
+
+    execute = "execute"
+    plan_only = "plan_only"
+    plan_and_execute = "plan_and_execute"
+
+
 class AgentRunRequest(BaseModel):
     """Request to run the coding agent."""
 
@@ -23,6 +39,11 @@ class AgentRunRequest(BaseModel):
     prompt: str
     workspace_root: str  # absolute path
     deferred_results: dict[str, Any] | None = None
+    mode: ExecutionMode = ExecutionMode.execute
+    plan_id: str | None = Field(
+        default=None,
+        description="Existing plan ID to continue executing",
+    )
 
 
 class AgentRunFinal(BaseModel):
@@ -128,3 +149,27 @@ class GitDiffArgs(BaseModel):
     ref1: str | None = None
     ref2: str | None = None
     file_path: str | None = None
+
+
+# Plan-related response types
+
+
+class AgentRunPlan(BaseModel):
+    """Response containing a generated plan."""
+
+    kind: Literal["plan"] = "plan"
+    plan_id: str
+    title: str
+    description: str | None = None
+    steps: list[dict[str, Any]] = Field(default_factory=list)
+    status: str = "pending"
+    message: str | None = None
+
+
+class PlanStepResult(BaseModel):
+    """Result of executing a single plan step."""
+
+    step_id: str
+    status: str
+    result: str | None = None
+    error: str | None = None

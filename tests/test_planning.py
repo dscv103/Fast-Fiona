@@ -1,0 +1,559 @@
+"""Tests for planning models and functionality."""
+
+from __future__ import annotations
+
+from faker import Faker
+
+from backend.app.planning import (
+    Plan,
+    PlanExecutionMode,
+    PlanRequest,
+    PlanResponse,
+    PlanStatus,
+    PlanStep,
+    StepAction,
+)
+
+fake = Faker()
+
+
+class TestPlanStep:
+    """Tests for PlanStep model."""
+
+    def test_create_plan_step(self) -> None:
+        """Test creating a basic plan step."""
+        step = PlanStep(
+            step_id=fake.uuid4(),
+            action=StepAction.create_file,
+            description="Create a new file",
+            file_path="src/new.py",
+            content="# New file\n",
+        )
+
+        assert step.step_id
+        assert step.action == StepAction.create_file
+        assert step.status == PlanStatus.pending
+        assert step.file_path == "src/new.py"
+
+    def test_plan_step_mark_started(self) -> None:
+        """Test marking a step as started."""
+        step = PlanStep(
+            step_id=fake.uuid4(),
+            action=StepAction.run_tests,
+            description="Run tests",
+        )
+
+        assert step.status == PlanStatus.pending
+        assert step.started_at is None
+
+        step.mark_started()
+
+        assert step.status == PlanStatus.in_progress
+        assert step.started_at is not None
+
+    def test_plan_step_mark_completed(self) -> None:
+        """Test marking a step as completed."""
+        step = PlanStep(
+            step_id=fake.uuid4(),
+            action=StepAction.run_linter,
+            description="Run linter",
+        )
+        step.mark_started()
+        step.mark_completed("All checks passed")
+
+        assert step.status == PlanStatus.completed
+        assert step.completed_at is not None
+        assert step.result == "All checks passed"
+
+    def test_plan_step_mark_failed(self) -> None:
+        """Test marking a step as failed."""
+        step = PlanStep(
+            step_id=fake.uuid4(),
+            action=StepAction.run_tests,
+            description="Run tests",
+        )
+        step.mark_started()
+        step.mark_failed("Tests failed with 5 errors")
+
+        assert step.status == PlanStatus.failed
+        assert step.completed_at is not None
+        assert step.result == "Tests failed with 5 errors"
+
+    def test_plan_step_mark_blocked(self) -> None:
+        """Test marking a step as blocked."""
+        step = PlanStep(
+            step_id=fake.uuid4(),
+            action=StepAction.modify_file,
+            description="Modify file",
+            depends_on=["step_1"],
+        )
+        step.mark_blocked("Dependency step_1 not completed")
+
+        assert step.status == PlanStatus.blocked
+        assert step.result == "Dependency step_1 not completed"
+
+    def test_plan_step_mark_skipped(self) -> None:
+        """Test marking a step as skipped."""
+        step = PlanStep(
+            step_id=fake.uuid4(),
+            action=StepAction.delete_file,
+            description="Delete file",
+        )
+        step.mark_skipped("File does not exist")
+
+        assert step.status == PlanStatus.skipped
+        assert step.completed_at is not None
+        assert step.result == "File does not exist"
+
+    def test_plan_step_with_shell_command(self) -> None:
+        """Test step with shell command."""
+        step = PlanStep(
+            step_id=fake.uuid4(),
+            action=StepAction.run_command,
+            description="Run custom command",
+            command="pytest -v tests/",
+            expected_exit_code=0,
+        )
+
+        assert step.command == "pytest -v tests/"
+        assert step.expected_exit_code == 0
+
+    def test_plan_step_requires_approval(self) -> None:
+        """Test step requiring approval."""
+        step = PlanStep(
+            step_id=fake.uuid4(),
+            action=StepAction.delete_file,
+            description="Delete important file",
+            file_path="important.py",
+            requires_approval=True,
+        )
+
+        assert step.requires_approval is True
+
+
+class TestPlan:
+    """Tests for Plan model."""
+
+    def test_create_plan(self) -> None:
+        """Test creating a basic plan."""
+        plan = Plan(
+            plan_id=fake.uuid4(),
+            session_id=fake.uuid4(),
+            title="Test Plan",
+            description="A test plan for unit tests",
+        )
+
+        assert plan.plan_id
+        assert plan.session_id
+        assert plan.title == "Test Plan"
+        assert plan.status == PlanStatus.pending
+        assert len(plan.steps) == 0
+
+    def test_plan_add_step(self) -> None:
+        """Test adding steps to a plan."""
+        plan = Plan(
+            plan_id=fake.uuid4(),
+            session_id=fake.uuid4(),
+            title="Test Plan",
+        )
+
+        step = PlanStep(
+            step_id="step_1",
+            action=StepAction.create_file,
+            description="Create file",
+        )
+
+        plan.add_step(step)
+
+        assert len(plan.steps) == 1
+        assert plan.steps[0].step_id == "step_1"
+
+    def test_plan_get_current_step(self) -> None:
+        """Test getting current step."""
+        plan = Plan(
+            plan_id=fake.uuid4(),
+            session_id=fake.uuid4(),
+            title="Test Plan",
+            steps=[
+                PlanStep(step_id="step_1", action=StepAction.validate, description="Step 1"),
+                PlanStep(step_id="step_2", action=StepAction.validate, description="Step 2"),
+            ],
+        )
+
+        current = plan.get_current_step()
+        assert current is not None
+        assert current.step_id == "step_1"
+
+    def test_plan_advance_to_next_step(self) -> None:
+        """Test advancing to next step."""
+        plan = Plan(
+            plan_id=fake.uuid4(),
+            session_id=fake.uuid4(),
+            title="Test Plan",
+            steps=[
+                PlanStep(step_id="step_1", action=StepAction.validate, description="Step 1"),
+                PlanStep(step_id="step_2", action=StepAction.validate, description="Step 2"),
+                PlanStep(step_id="step_3", action=StepAction.validate, description="Step 3"),
+            ],
+        )
+
+        assert plan.current_step_index == 0
+
+        next_step = plan.advance_to_next_step()
+        assert plan.current_step_index == 1
+        assert next_step is not None
+        assert next_step.step_id == "step_2"
+
+        next_step = plan.advance_to_next_step()
+        assert plan.current_step_index == 2
+        assert next_step is not None
+        assert next_step.step_id == "step_3"
+
+        # Advance beyond last step
+        next_step = plan.advance_to_next_step()
+        assert next_step is None
+
+    def test_plan_get_step_by_id(self) -> None:
+        """Test getting step by ID."""
+        plan = Plan(
+            plan_id=fake.uuid4(),
+            session_id=fake.uuid4(),
+            title="Test Plan",
+            steps=[
+                PlanStep(step_id="step_1", action=StepAction.validate, description="Step 1"),
+                PlanStep(step_id="step_2", action=StepAction.validate, description="Step 2"),
+            ],
+        )
+
+        step = plan.get_step_by_id("step_2")
+        assert step is not None
+        assert step.step_id == "step_2"
+
+        missing = plan.get_step_by_id("nonexistent")
+        assert missing is None
+
+    def test_plan_mark_started(self) -> None:
+        """Test marking plan as started."""
+        plan = Plan(
+            plan_id=fake.uuid4(),
+            session_id=fake.uuid4(),
+            title="Test Plan",
+        )
+
+        assert plan.status == PlanStatus.pending
+
+        plan.mark_started()
+
+        assert plan.status == PlanStatus.in_progress
+
+    def test_plan_mark_completed(self) -> None:
+        """Test marking plan as completed."""
+        plan = Plan(
+            plan_id=fake.uuid4(),
+            session_id=fake.uuid4(),
+            title="Test Plan",
+        )
+        plan.mark_started()
+        plan.mark_completed()
+
+        assert plan.status == PlanStatus.completed
+
+    def test_plan_mark_failed(self) -> None:
+        """Test marking plan as failed."""
+        plan = Plan(
+            plan_id=fake.uuid4(),
+            session_id=fake.uuid4(),
+            title="Test Plan",
+        )
+        plan.mark_started()
+        plan.mark_failed("Critical error occurred")
+
+        assert plan.status == PlanStatus.failed
+        assert plan.error_message == "Critical error occurred"
+
+    def test_plan_get_progress(self) -> None:
+        """Test getting plan progress."""
+        plan = Plan(
+            plan_id=fake.uuid4(),
+            session_id=fake.uuid4(),
+            title="Test Plan",
+            steps=[
+                PlanStep(
+                    step_id="step_1",
+                    action=StepAction.validate,
+                    description="Step 1",
+                    status=PlanStatus.completed,
+                ),
+                PlanStep(
+                    step_id="step_2",
+                    action=StepAction.validate,
+                    description="Step 2",
+                    status=PlanStatus.in_progress,
+                ),
+                PlanStep(
+                    step_id="step_3",
+                    action=StepAction.validate,
+                    description="Step 3",
+                    status=PlanStatus.pending,
+                ),
+                PlanStep(
+                    step_id="step_4",
+                    action=StepAction.validate,
+                    description="Step 4",
+                    status=PlanStatus.failed,
+                ),
+            ],
+        )
+
+        progress = plan.get_progress()
+
+        assert progress["total"] == 4
+        assert progress["completed"] == 1
+        assert progress["in_progress"] == 1
+        assert progress["pending"] == 1
+        assert progress["failed"] == 1
+
+    def test_plan_is_complete(self) -> None:
+        """Test checking if plan is complete."""
+        plan = Plan(
+            plan_id=fake.uuid4(),
+            session_id=fake.uuid4(),
+            title="Test Plan",
+            steps=[
+                PlanStep(
+                    step_id="step_1",
+                    action=StepAction.validate,
+                    description="Step 1",
+                    status=PlanStatus.completed,
+                ),
+                PlanStep(
+                    step_id="step_2",
+                    action=StepAction.validate,
+                    description="Step 2",
+                    status=PlanStatus.pending,
+                ),
+            ],
+        )
+
+        assert plan.is_complete() is False
+
+        plan.steps[1].status = PlanStatus.completed
+        assert plan.is_complete() is True
+
+    def test_plan_can_proceed_with_dependencies(self) -> None:
+        """Test can_proceed with step dependencies."""
+        plan = Plan(
+            plan_id=fake.uuid4(),
+            session_id=fake.uuid4(),
+            title="Test Plan",
+            steps=[
+                PlanStep(
+                    step_id="step_1",
+                    action=StepAction.validate,
+                    description="Step 1",
+                    status=PlanStatus.pending,
+                ),
+                PlanStep(
+                    step_id="step_2",
+                    action=StepAction.validate,
+                    description="Step 2",
+                    depends_on=["step_1"],
+                    status=PlanStatus.pending,
+                ),
+            ],
+        )
+
+        # Can proceed with first step (no dependencies)
+        assert plan.can_proceed() is True
+
+        # Advance and check second step
+        plan.steps[0].status = PlanStatus.completed
+        plan.advance_to_next_step()
+
+        # Can proceed because dependency is completed
+        assert plan.can_proceed() is True
+
+    def test_plan_update_step(self) -> None:
+        """Test updating step attributes."""
+        plan = Plan(
+            plan_id=fake.uuid4(),
+            session_id=fake.uuid4(),
+            title="Test Plan",
+            steps=[
+                PlanStep(
+                    step_id="step_1",
+                    action=StepAction.validate,
+                    description="Original description",
+                ),
+            ],
+        )
+
+        success = plan.update_step("step_1", description="Updated description")
+
+        assert success is True
+        assert plan.steps[0].description == "Updated description"
+
+        # Try updating non-existent step
+        success = plan.update_step("nonexistent", description="Should fail")
+        assert success is False
+
+
+class TestPlanEnums:
+    """Tests for plan-related enums."""
+
+    def test_plan_status_values(self) -> None:
+        """Test PlanStatus enum values."""
+        assert PlanStatus.pending.value == "pending"
+        assert PlanStatus.in_progress.value == "in_progress"
+        assert PlanStatus.completed.value == "completed"
+        assert PlanStatus.failed.value == "failed"
+        assert PlanStatus.blocked.value == "blocked"
+        assert PlanStatus.skipped.value == "skipped"
+
+    def test_step_action_values(self) -> None:
+        """Test StepAction enum values."""
+        assert StepAction.create_file.value == "create_file"
+        assert StepAction.modify_file.value == "modify_file"
+        assert StepAction.delete_file.value == "delete_file"
+        assert StepAction.run_command.value == "run_command"
+        assert StepAction.run_tests.value == "run_tests"
+        assert StepAction.run_linter.value == "run_linter"
+        assert StepAction.git_operation.value == "git_operation"
+        assert StepAction.validate.value == "validate"
+
+    def test_plan_execution_mode_values(self) -> None:
+        """Test PlanExecutionMode enum values."""
+        assert PlanExecutionMode.plan_only.value == "plan_only"
+        assert PlanExecutionMode.plan_and_execute.value == "plan_and_execute"
+        assert PlanExecutionMode.execute_step.value == "execute_step"
+        assert PlanExecutionMode.continue_plan.value == "continue_plan"
+
+
+class TestPlanRequest:
+    """Tests for PlanRequest model."""
+
+    def test_create_plan_request(self) -> None:
+        """Test creating a plan request."""
+        request = PlanRequest(
+            prompt="Add authentication to the API",
+            mode=PlanExecutionMode.plan_only,
+        )
+
+        assert request.prompt == "Add authentication to the API"
+        assert request.mode == PlanExecutionMode.plan_only
+        assert request.plan_id is None
+
+    def test_plan_request_with_existing_plan(self) -> None:
+        """Test plan request continuing an existing plan."""
+        plan_id = fake.uuid4()
+        request = PlanRequest(
+            prompt="Continue execution",
+            mode=PlanExecutionMode.continue_plan,
+            plan_id=plan_id,
+        )
+
+        assert request.plan_id == plan_id
+
+
+class TestPlanResponse:
+    """Tests for PlanResponse model."""
+
+    def test_create_plan_response(self) -> None:
+        """Test creating a plan response."""
+        plan = Plan(
+            plan_id=fake.uuid4(),
+            session_id=fake.uuid4(),
+            title="Test Plan",
+        )
+
+        response = PlanResponse(
+            kind="plan",
+            plan=plan,
+            message="Plan generated successfully",
+        )
+
+        assert response.kind == "plan"
+        assert response.plan is not None
+        assert response.message == "Plan generated successfully"
+
+    def test_plan_response_with_approval(self) -> None:
+        """Test plan response requiring approval."""
+        response = PlanResponse(
+            kind="step_result",
+            requires_approval=True,
+            pending_approval_step_id="step_123",
+            message="Step requires approval",
+        )
+
+        assert response.requires_approval is True
+        assert response.pending_approval_step_id == "step_123"
+
+
+class TestPlanSerialization:
+    """Tests for plan serialization/deserialization."""
+
+    def test_plan_to_dict(self) -> None:
+        """Test serializing a plan to dictionary."""
+        plan = Plan(
+            plan_id="plan_123",
+            session_id="session_456",
+            title="Test Plan",
+            description="A test plan",
+            steps=[
+                PlanStep(
+                    step_id="step_1",
+                    action=StepAction.create_file,
+                    description="Create file",
+                    file_path="test.py",
+                ),
+            ],
+        )
+
+        data = plan.model_dump()
+
+        assert data["plan_id"] == "plan_123"
+        assert data["session_id"] == "session_456"
+        assert data["title"] == "Test Plan"
+        assert len(data["steps"]) == 1
+        assert data["steps"][0]["step_id"] == "step_1"
+
+    def test_plan_from_dict(self) -> None:
+        """Test deserializing a plan from dictionary."""
+        data = {
+            "plan_id": "plan_123",
+            "session_id": "session_456",
+            "title": "Test Plan",
+            "description": "A test plan",
+            "steps": [
+                {
+                    "step_id": "step_1",
+                    "action": "create_file",
+                    "description": "Create file",
+                    "file_path": "test.py",
+                }
+            ],
+            "status": "pending",
+            "current_step_index": 0,
+        }
+
+        plan = Plan(**data)
+
+        assert plan.plan_id == "plan_123"
+        assert plan.session_id == "session_456"
+        assert len(plan.steps) == 1
+        assert plan.steps[0].action == StepAction.create_file
+
+    def test_plan_step_to_json(self) -> None:
+        """Test serializing a step to JSON."""
+        step = PlanStep(
+            step_id="step_1",
+            action=StepAction.run_tests,
+            description="Run tests",
+            command="pytest -v",
+        )
+
+        json_str = step.model_dump_json()
+
+        assert "step_1" in json_str
+        assert "run_tests" in json_str
+        assert "pytest -v" in json_str

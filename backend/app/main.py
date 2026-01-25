@@ -2,11 +2,13 @@
 FastAPI Application Entry Point.
 
 This module defines the FastAPI application with tool execution and HITL flow support.
+Includes CodePlan-style repository-level planning capabilities.
 """
 
 from __future__ import annotations
 
 import logging
+import shlex
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -15,13 +17,16 @@ from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 
 from backend.app.deps import CodingDependencies
+from backend.app.planning import Plan, PlanStatus, PlanStep, StepAction
 from backend.app.schemas import (
     DEFAULT_MAX_SEARCH_MATCHES,
     AgentRunDeferred,
     AgentRunFinal,
+    AgentRunPlan,
     AgentRunRequest,
     DeferredToolRequest,
     DeferredToolResult,
+    ExecutionMode,
 )
 from backend.app.session import get_session_store
 from backend.app.tools import fs, git, shell
@@ -36,7 +41,7 @@ logger = logging.getLogger(__name__)
 # Create FastAPI app
 app = FastAPI(
     title="Fast-Fiona Coding Agent",
-    description="AI-assisted coding workspace backend with HITL support",
+    description="AI-assisted coding workspace backend with HITL and planning support",
     version="0.1.0",
 )
 
@@ -221,9 +226,7 @@ async def handle_deferred_results(
         # Parse the result
         result = DeferredToolResult(**result_data)
 
-        logger.info(
-            f"Processing deferred result for {tool_call_id}: approved={result.approved}"
-        )
+        logger.info(f"Processing deferred result for {tool_call_id}: approved={result.approved}")
 
         # Check if this tool call was already completed
         if session_store.is_tool_completed(session_id, result.tool_call_id):
@@ -263,9 +266,7 @@ async def handle_deferred_results(
                 processed_results[tool_call_id] = execution_result
 
                 # Resolve approval after successful execution
-                session_store.resolve_approval(
-                    session_id, tool_call_id, execution_result
-                )
+                session_store.resolve_approval(session_id, tool_call_id, execution_result)
 
             except Exception as e:
                 logger.error(f"Error executing approved tool call: {e}")
@@ -293,15 +294,22 @@ async def handle_deferred_results(
 
 
 @app.post("/api/agent/run")
-async def run_agent(request: AgentRunRequest) -> AgentRunFinal | AgentRunDeferred:
+async def run_agent(
+    request: AgentRunRequest,
+) -> AgentRunFinal | AgentRunDeferred | AgentRunPlan:
     """
-    Run the coding agent with HITL support.
+    Run the coding agent with HITL support and optional planning mode.
+
+    The `mode` parameter controls the execution:
+    - `execute` (default): Normal execution without planning
+    - `plan_only`: Generate a plan without executing
+    - `plan_and_execute`: Generate and execute the plan
 
     Args:
-        request: Agent run request with prompt, workspace info, and optional deferred results
+        request: Agent run request with prompt, workspace info, mode, and optional deferred results
 
     Returns:
-        Final result or deferred response requiring approval
+        Final result, deferred response requiring approval, or plan response
 
     Raises:
         HTTPException: If workspace is invalid or execution fails
@@ -341,10 +349,11 @@ async def run_agent(request: AgentRunRequest) -> AgentRunFinal | AgentRunDeferre
         )
 
         logger.info(
-            f"Processing request for session {request.session_id} in {workspace_root}"
+            f"Processing request for session {request.session_id} in {workspace_root} "
+            f"(mode: {request.mode})"
         )
 
-        # Handle deferred results if provided
+        # Handle deferred results if provided (takes precedence over plan modes)
         if request.deferred_results:
             logger.info(f"Processing {len(request.deferred_results)} deferred results")
             deferred_data = await handle_deferred_results(
@@ -360,11 +369,21 @@ async def run_agent(request: AgentRunRequest) -> AgentRunFinal | AgentRunDeferre
                     message="Additional approvals required",
                 )
 
-            # All deferred results processed, return final response
+            # All deferred results processed
+            # If we're in plan mode, continue with plan execution
+            if request.mode in {ExecutionMode.plan_only, ExecutionMode.plan_and_execute}:
+                # After processing approvals, continue plan execution
+                return await handle_plan_request(request, deps)
+
+            # Return final response for non-plan mode
             return AgentRunFinal(
                 message=f"Processed {len(request.deferred_results)} actions. "
                 f"Results: {deferred_data['processed_results']}"
             )
+
+        # Handle plan-only or plan-and-execute modes
+        if request.mode in {ExecutionMode.plan_only, ExecutionMode.plan_and_execute}:
+            return await handle_plan_request(request, deps)
 
         # MVP: Demonstrate HITL flow with mock tool execution
         # In production, this would call an actual LLM agent
@@ -418,9 +437,7 @@ async def run_agent(request: AgentRunRequest) -> AgentRunFinal | AgentRunDeferre
                 )
             except Exception as e:
                 logger.error(f"Error executing git status: {e}")
-                return AgentRunFinal(
-                    message=f"Could not get git status: {str(e)}"
-                )
+                return AgentRunFinal(message=f"Could not get git status: {str(e)}")
 
         elif "list" in request.prompt.lower():
             try:
@@ -440,16 +457,15 @@ async def run_agent(request: AgentRunRequest) -> AgentRunFinal | AgentRunDeferre
                 )
             except Exception as e:
                 logger.error(f"Error listing files: {e}")
-                return AgentRunFinal(
-                    message=f"Could not list files: {str(e)}"
-                )
+                return AgentRunFinal(message=f"Could not list files: {str(e)}")
 
         else:
             # Default response for MVP
             return AgentRunFinal(
                 message=f"Received request: {request.prompt}. "
                 f"(MVP mode - no LLM integration yet. "
-                f"Try prompts with 'status', 'list', or 'delete' to see tool execution.)"
+                f"Try prompts with 'status', 'list', or 'delete' to see tool execution. "
+                f"Use mode='plan_only' or mode='plan_and_execute' for planning features.)"
             )
 
     except HTTPException:
@@ -466,6 +482,533 @@ async def run_agent(request: AgentRunRequest) -> AgentRunFinal | AgentRunDeferre
             status_code=500,
             detail=f"Agent execution failed: {str(e)}",
         ) from e
+
+
+async def handle_plan_request(
+    request: AgentRunRequest, deps: CodingDependencies
+) -> AgentRunPlan | AgentRunFinal | AgentRunDeferred:
+    """
+    Handle plan generation and execution requests.
+
+    Args:
+        request: Agent run request with planning mode
+        deps: Workspace dependencies
+
+    Returns:
+        Plan response, final result, or deferred response
+    """
+    session_store = get_session_store()
+    plan_id = request.plan_id or f"plan_{uuid4().hex[:8]}"
+
+    # Check if continuing an existing plan
+    if request.plan_id:
+        existing_plan_data = session_store.get_plan(request.session_id, request.plan_id)
+        if existing_plan_data:
+            plan = Plan(**existing_plan_data)
+            logger.info(f"Continuing existing plan: {plan_id}")
+        else:
+            raise HTTPException(
+                status_code=404,
+                detail=f"Plan not found: {request.plan_id}",
+            )
+    else:
+        # Generate a new plan based on the prompt
+        plan = await generate_plan(request.prompt, plan_id, request.session_id, deps)
+
+        # Store the plan in the session
+        session_store.store_plan(
+            request.session_id,
+            plan_id,
+            plan.model_dump(),
+        )
+        logger.info(f"Generated and stored new plan: {plan_id}")
+
+    # For plan_only mode, return the plan without executing
+    if request.mode == ExecutionMode.plan_only:
+        return AgentRunPlan(
+            plan_id=plan.plan_id,
+            title=plan.title,
+            description=plan.description,
+            steps=[step.model_dump() for step in plan.steps],
+            status=plan.status.value,
+            message=f"Plan generated with {len(plan.steps)} steps. "
+            f"Use mode='plan_and_execute' to execute.",
+        )
+
+    # For plan_and_execute mode, execute steps
+    if request.mode == ExecutionMode.plan_and_execute:
+        # Set as active plan
+        session_store.set_active_plan(request.session_id, plan_id)
+        plan.mark_started()
+
+        # Execute steps until completion, failure, or approval needed
+        result = await execute_plan_steps(plan, deps, request.session_id)
+
+        # Update stored plan
+        session_store.update_plan(
+            request.session_id,
+            plan_id,
+            plan.model_dump(),
+        )
+
+        # Check if approval is needed
+        if result.get("requires_approval"):
+            step = result.get("pending_step")
+            if step:
+                tool_call_id = f"plan_step_{step.step_id}"
+                deferred_request = DeferredToolRequest(
+                    tool_call_id=tool_call_id,
+                    tool_name=step.action.value,
+                    arguments={
+                        "file_path": step.file_path,
+                        "content": step.content,
+                        "command": step.command,
+                    },
+                    reason=step.description,
+                )
+                session_store.add_pending_approval(
+                    request.session_id,
+                    tool_call_id,
+                    {
+                        "tool_name": deferred_request.tool_name,
+                        "arguments": deferred_request.arguments,
+                        "reason": deferred_request.reason,
+                        "plan_id": plan_id,
+                        "step_id": step.step_id,
+                    },
+                )
+                return AgentRunDeferred(
+                    deferred_requests={tool_call_id: deferred_request},
+                    message=f"Step '{step.description}' requires approval",
+                )
+
+        # Return plan status
+        progress = plan.get_progress()
+        return AgentRunPlan(
+            plan_id=plan.plan_id,
+            title=plan.title,
+            description=plan.description,
+            steps=[step.model_dump() for step in plan.steps],
+            status=plan.status.value,
+            message=f"Plan execution: {progress['completed']}/{progress['total']} steps completed, "
+            f"{progress['failed']} failed, {progress['pending']} pending",
+        )
+
+    # Should not reach here
+    return AgentRunFinal(message="Unknown plan mode")
+
+
+async def generate_plan(
+    prompt: str, plan_id: str, session_id: str, deps: CodingDependencies
+) -> Plan:
+    """
+    Generate a plan from a natural language prompt.
+
+    This is an MVP implementation that creates a simple plan based on
+    keyword matching. In production, this would use an LLM to generate
+    appropriate steps.
+
+    Args:
+        prompt: Natural language description of what to accomplish
+        plan_id: Unique identifier for the plan
+        session_id: Session identifier
+        deps: Workspace dependencies
+
+    Returns:
+        Generated Plan instance
+    """
+    steps: list[PlanStep] = []
+    prompt_lower = prompt.lower()
+
+    # MVP: Generate steps based on keywords in the prompt
+    # In production, this would call an LLM
+
+    if "test" in prompt_lower or "pytest" in prompt_lower:
+        steps.append(
+            PlanStep(
+                step_id=f"step_{uuid4().hex[:6]}",
+                action=StepAction.run_tests,
+                description="Run pytest to verify tests pass",
+                command="pytest -v",
+                expected_exit_code=0,
+            )
+        )
+
+    if "lint" in prompt_lower or "ruff" in prompt_lower:
+        steps.append(
+            PlanStep(
+                step_id=f"step_{uuid4().hex[:6]}",
+                action=StepAction.run_linter,
+                description="Run ruff to check code style",
+                command="ruff check .",
+                expected_exit_code=0,
+                stop_on_failure=False,  # Linter failures shouldn't block
+            )
+        )
+
+    if "mypy" in prompt_lower or "type" in prompt_lower:
+        steps.append(
+            PlanStep(
+                step_id=f"step_{uuid4().hex[:6]}",
+                action=StepAction.run_linter,
+                description="Run mypy for type checking",
+                command="mypy --ignore-missing-imports .",
+                expected_exit_code=0,
+                stop_on_failure=False,
+            )
+        )
+
+    if "create" in prompt_lower or "add" in prompt_lower:
+        # Extract potential file path from prompt
+        steps.append(
+            PlanStep(
+                step_id=f"step_{uuid4().hex[:6]}",
+                action=StepAction.create_file,
+                description="Create new file (path to be determined)",
+                file_path="new_file.py",
+                content="# New file placeholder\n",
+                requires_approval=True,
+            )
+        )
+
+    if "modify" in prompt_lower or "update" in prompt_lower or "fix" in prompt_lower:
+        steps.append(
+            PlanStep(
+                step_id=f"step_{uuid4().hex[:6]}",
+                action=StepAction.modify_file,
+                description="Modify existing file (details to be determined)",
+                requires_approval=True,
+            )
+        )
+
+    if "delete" in prompt_lower or "remove" in prompt_lower:
+        steps.append(
+            PlanStep(
+                step_id=f"step_{uuid4().hex[:6]}",
+                action=StepAction.delete_file,
+                description="Delete file (requires approval)",
+                requires_approval=True,
+            )
+        )
+
+    if "git" in prompt_lower or "status" in prompt_lower or "diff" in prompt_lower:
+        steps.append(
+            PlanStep(
+                step_id=f"step_{uuid4().hex[:6]}",
+                action=StepAction.git_operation,
+                description="Check git status",
+                command="git status",
+            )
+        )
+
+    # Always add a validation step at the end
+    if steps:
+        steps.append(
+            PlanStep(
+                step_id=f"step_{uuid4().hex[:6]}",
+                action=StepAction.validate,
+                description="Validate all changes are complete",
+                validation="All previous steps completed successfully",
+            )
+        )
+    else:
+        # Default step if no keywords matched
+        steps.append(
+            PlanStep(
+                step_id=f"step_{uuid4().hex[:6]}",
+                action=StepAction.validate,
+                description="Analyze request and determine next steps",
+                validation="Request analyzed",
+            )
+        )
+
+    # Create the plan
+    title = prompt[:50] + ("..." if len(prompt) > 50 else "")
+    plan = Plan(
+        plan_id=plan_id,
+        session_id=session_id,
+        title=title,
+        description=f"Plan generated from: {prompt}",
+        steps=steps,
+    )
+
+    return plan
+
+
+async def execute_plan_steps(
+    plan: Plan, deps: CodingDependencies, session_id: str
+) -> dict[str, Any]:
+    """
+    Execute plan steps until completion, failure, or approval needed.
+
+    Args:
+        plan: Plan to execute
+        deps: Workspace dependencies
+        session_id: Session identifier
+
+    Returns:
+        Dictionary with execution results and status
+    """
+    results: list[dict[str, Any]] = []
+
+    while plan.can_proceed():
+        step = plan.get_current_step()
+        if step is None:
+            break
+
+        # Check if step requires approval
+        if step.requires_approval and step.status == PlanStatus.pending:
+            return {
+                "requires_approval": True,
+                "pending_step": step,
+                "results": results,
+            }
+
+        # Mark step as started
+        step.mark_started()
+
+        try:
+            # Execute the step based on action type
+            result = await execute_single_step(step, deps, session_id)
+            step.mark_completed(result)
+            results.append(
+                {
+                    "step_id": step.step_id,
+                    "status": "completed",
+                    "result": result,
+                }
+            )
+
+        except Exception as e:
+            error_msg = str(e)
+            step.mark_failed(error_msg)
+            results.append(
+                {
+                    "step_id": step.step_id,
+                    "status": "failed",
+                    "error": error_msg,
+                }
+            )
+
+            # Check if we should stop on failure
+            if step.stop_on_failure:
+                plan.mark_failed(f"Step {step.step_id} failed: {error_msg}")
+                break
+
+        # Advance to next step
+        plan.advance_to_next_step()
+
+    # Check if plan is complete
+    if plan.is_complete():
+        if plan.get_failed_steps():
+            plan.mark_failed("Some steps failed")
+        else:
+            plan.mark_completed()
+
+    return {
+        "requires_approval": False,
+        "pending_step": None,
+        "results": results,
+    }
+
+
+async def execute_single_step(step: PlanStep, deps: CodingDependencies, session_id: str) -> str:
+    """
+    Execute a single plan step.
+
+    Args:
+        step: Step to execute
+        deps: Workspace dependencies
+        session_id: Session identifier
+
+    Returns:
+        Result message
+
+    Raises:
+        Exception: If step execution fails
+    """
+    if step.action == StepAction.run_tests:
+        result = await shell.execute_shell(
+            deps,
+            step.command or "pytest -v",
+            timeout_sec=300,
+            cwd=".",
+            allow_network=False,
+        )
+        if result.exit_code != step.expected_exit_code:
+            raise RuntimeError(f"Tests failed with exit code {result.exit_code}: {result.stderr}")
+        return f"Tests passed: {result.stdout[:500]}"
+
+    elif step.action == StepAction.run_linter:
+        result = await shell.execute_shell(
+            deps,
+            step.command or "ruff check .",
+            timeout_sec=120,
+            cwd=".",
+            allow_network=False,
+        )
+        if result.exit_code != step.expected_exit_code:
+            # Linter failed - check if we should raise based on stop_on_failure
+            if step.stop_on_failure:
+                raise RuntimeError(
+                    f"Linter failed with exit code {result.exit_code}: {result.stdout[:500]}"
+                )
+            # If stop_on_failure is False, report issues but don't fail
+            return f"Linter issues found (non-blocking): {result.stdout[:500]}"
+        return f"Linter passed: {result.stdout[:200]}"
+
+    elif step.action == StepAction.run_command:
+        if not step.command:
+            raise ValueError("Command step requires a command")
+        result = await shell.execute_shell(
+            deps,
+            step.command,
+            timeout_sec=300,
+            cwd=".",
+            allow_network=False,
+        )
+        if result.exit_code != step.expected_exit_code:
+            raise RuntimeError(f"Command failed with exit code {result.exit_code}: {result.stderr}")
+        return f"Command completed: {result.stdout[:500]}"
+
+    elif step.action == StepAction.create_file:
+        if not step.file_path:
+            raise ValueError("Create file step requires a file path")
+        content = step.content or ""
+        await fs.write_file(deps, step.file_path, content, step.description)
+        return f"Created file: {step.file_path}"
+
+    elif step.action == StepAction.modify_file:
+        if not step.file_path:
+            raise ValueError("Modify file step requires a file path")
+        if step.content:
+            await fs.write_file(deps, step.file_path, step.content, step.description)
+            return f"Modified file: {step.file_path}"
+        return "Modify step requires content (skipped)"
+
+    elif step.action == StepAction.delete_file:
+        if not step.file_path:
+            raise ValueError("Delete file step requires a file path")
+        # Use shell command for deletion with proper escaping (respects approval flow)
+        # shlex.quote ensures safe command construction
+        safe_path = shlex.quote(step.file_path)
+        result = await shell.execute_shell(
+            deps,
+            f"rm {safe_path}",
+            timeout_sec=30,
+            cwd=".",
+            allow_network=False,
+        )
+        if result.exit_code != 0:
+            raise RuntimeError(f"Delete failed: {result.stderr}")
+        return f"Deleted file: {step.file_path}"
+
+    elif step.action == StepAction.git_operation:
+        if step.command and step.command.startswith("git"):
+            result = await shell.execute_shell(
+                deps,
+                step.command,
+                timeout_sec=60,
+                cwd=".",
+                allow_network=False,
+            )
+            return f"Git operation completed: {result.stdout[:500]}"
+        else:
+            status = await git.git_status(deps, ".")
+            return f"Git status: {len(status.staged)} staged, {len(status.changed)} changed"
+
+    elif step.action == StepAction.validate:
+        # Validation steps always succeed
+        return f"Validation complete: {step.validation or 'OK'}"
+
+    else:
+        return f"Unknown action type: {step.action}"
+
+
+@app.get("/api/plan/{session_id}")
+async def list_plans(session_id: str) -> dict[str, Any]:
+    """
+    List all plans for a session.
+
+    Args:
+        session_id: Session identifier
+
+    Returns:
+        Dictionary with plan IDs and their status
+    """
+    session_store = get_session_store()
+    plan_ids = session_store.list_plans(session_id)
+
+    plans_summary = []
+    for plan_id in plan_ids:
+        plan_data = session_store.get_plan(session_id, plan_id)
+        if plan_data:
+            plans_summary.append(
+                {
+                    "plan_id": plan_id,
+                    "title": plan_data.get("title", "Untitled"),
+                    "status": plan_data.get("status", "unknown"),
+                    "steps_count": len(plan_data.get("steps", [])),
+                }
+            )
+
+    return {
+        "session_id": session_id,
+        "plans": plans_summary,
+        "count": len(plans_summary),
+    }
+
+
+@app.get("/api/plan/{session_id}/{plan_id}")
+async def get_plan(session_id: str, plan_id: str) -> dict[str, Any]:
+    """
+    Get a specific plan by ID.
+
+    Args:
+        session_id: Session identifier
+        plan_id: Plan identifier
+
+    Returns:
+        Plan data
+
+    Raises:
+        HTTPException: If plan not found
+    """
+    session_store = get_session_store()
+    plan_data = session_store.get_plan(session_id, plan_id)
+
+    if not plan_data:
+        raise HTTPException(
+            status_code=404,
+            detail=f"Plan not found: {plan_id}",
+        )
+
+    return plan_data
+
+
+@app.delete("/api/plan/{session_id}/{plan_id}")
+async def delete_plan(session_id: str, plan_id: str) -> dict[str, str]:
+    """
+    Delete a plan.
+
+    Args:
+        session_id: Session identifier
+        plan_id: Plan identifier
+
+    Returns:
+        Success message
+
+    Raises:
+        HTTPException: If plan not found
+    """
+    session_store = get_session_store()
+    if not session_store.delete_plan(session_id, plan_id):
+        raise HTTPException(
+            status_code=404,
+            detail=f"Plan not found: {plan_id}",
+        )
+
+    return {"message": f"Plan {plan_id} deleted"}
 
 
 if __name__ == "__main__":
