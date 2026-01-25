@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import anyio
 import pytest
 from faker import Faker
 
@@ -699,3 +700,194 @@ async def test_search_files_line_numbers(
     assert our_matches[1]["line_number"] == 5
     assert "MATCH HERE" in our_matches[0]["line_content"]
     assert "ANOTHER MATCH" in our_matches[1]["line_content"]
+
+
+# Tests for retry behavior
+
+
+@pytest.mark.anyio
+async def test_read_file_retry_on_transient_failure(
+    coding_deps: CodingDependencies,
+    tmp_workspace: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Test that read_file retries on transient failures."""
+    # Create a test file
+    test_file = tmp_workspace / "retry_test.txt"
+    test_content = "test content"
+    test_file.write_text(test_content)
+
+    call_count = 0
+
+    original_read_text = anyio.Path.read_text
+
+    async def mock_read_text(self: anyio.Path, *args: object, **kwargs: object) -> str:
+        nonlocal call_count
+        call_count += 1
+        if call_count < 3:
+            raise OSError("Transient failure - file temporarily unavailable")
+        return await original_read_text(self, *args, **kwargs)
+
+    monkeypatch.setattr(anyio.Path, "read_text", mock_read_text)
+
+    # Should succeed after retries
+    content = await fs.read_file(coding_deps, "retry_test.txt")
+    assert content == test_content
+    assert call_count == 3  # First 2 failures + 1 success
+
+
+@pytest.mark.anyio
+async def test_write_file_retry_on_transient_failure(
+    coding_deps: CodingDependencies,
+    tmp_workspace: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Test that write_file retries on transient failures."""
+    call_count = 0
+    original_write_text = Path.write_text
+
+    def mock_write_text(
+        self: Path, content: str, *args: object, **kwargs: object
+    ) -> int | None:
+        nonlocal call_count
+        call_count += 1
+        if call_count < 2:
+            raise OSError("Transient failure - disk temporarily busy")
+        return original_write_text(self, content, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "write_text", mock_write_text)
+
+    # Should succeed after retries
+    result = await fs.write_file(
+        coding_deps,
+        "retry_write_test.txt",
+        "test content",
+        "Testing retry behavior",
+    )
+    assert "Successfully wrote" in result
+    assert call_count == 2  # First failure + 1 success
+
+
+@pytest.mark.anyio
+async def test_apply_patch_retry_on_transient_failure(
+    coding_deps: CodingDependencies,
+    tmp_workspace: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Test that apply_patch retries on transient failures."""
+    # Create a test file
+    file_path = "retry_patch_test.txt"
+    original_content = "line 1\nline 2\nline 3\n"
+    await fs.write_file(coding_deps, file_path, original_content, "Setup test file")
+
+    call_count = 0
+    original_read_text = anyio.Path.read_text
+
+    async def mock_read_text(self: anyio.Path, *args: object, **kwargs: object) -> str:
+        nonlocal call_count
+        call_count += 1
+        if call_count == 1:
+            raise OSError("Transient failure - network drive hiccup")
+        return await original_read_text(self, *args, **kwargs)
+
+    monkeypatch.setattr(anyio.Path, "read_text", mock_read_text)
+
+    patch = """@@ -1,3 +1,3 @@
+ line 1
+-line 2
++patched line 2
+ line 3
+"""
+
+    result = await fs.apply_patch(coding_deps, file_path, patch, "Testing retry")
+    assert "Successfully applied patch" in result
+    assert call_count >= 2  # At least one failure + one success
+
+
+@pytest.mark.anyio
+async def test_search_files_retry_on_transient_failure(
+    coding_deps: CodingDependencies,
+    tmp_workspace: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Test that search_files retries on transient file read failures."""
+    # Create test files
+    unique_content = f"unique_search_string_{fake.uuid4()}"
+    test_file = "retry_search_test.txt"
+    await fs.write_file(coding_deps, test_file, unique_content, "Setup search test")
+
+    call_count = 0
+    original_read_text = anyio.Path.read_text
+
+    async def mock_read_text(self: anyio.Path, *args: object, **kwargs: object) -> str:
+        nonlocal call_count
+        # Only mock failures for our test file
+        if "retry_search_test" in str(self):
+            call_count += 1
+            if call_count < 3:
+                raise OSError("Transient failure during search")
+        return await original_read_text(self, *args, **kwargs)
+
+    monkeypatch.setattr(anyio.Path, "read_text", mock_read_text)
+
+    matches = await fs.search_files(
+        coding_deps,
+        pattern=unique_content,
+        directory=".",
+        file_glob="**/*.txt",
+    )
+
+    # Should find the match after retries
+    assert len(matches) > 0
+    assert any(test_file in m["file_path"] for m in matches)
+    assert call_count >= 2  # At least one failure + one success
+
+
+@pytest.mark.anyio
+async def test_read_file_fails_after_max_retries(
+    coding_deps: CodingDependencies,
+    tmp_workspace: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Test that read_file raises after exhausting all retries."""
+    # Create a test file
+    test_file = tmp_workspace / "max_retry_test.txt"
+    test_file.write_text("test content")
+
+    async def always_fail(*args: object, **kwargs: object) -> str:
+        raise OSError("Permanent failure - disk unavailable")
+
+    monkeypatch.setattr(anyio.Path, "read_text", always_fail)
+
+    # Should fail after all retries
+    with pytest.raises(OSError, match="Permanent failure"):
+        await fs.read_file(coding_deps, "max_retry_test.txt")
+
+
+@pytest.mark.anyio
+async def test_file_too_large_not_retried(
+    coding_deps: CodingDependencies,
+    tmp_workspace: Path,
+) -> None:
+    """Test that file too large error is not retried (permanent error)."""
+    import time
+
+    # Set a small max file size
+    coding_deps = CodingDependencies(
+        workspace_root=tmp_workspace,
+        session_id=fake.uuid4(),
+        max_file_size_bytes=100,  # 100 bytes
+    )
+
+    # Create a large file
+    large_file = tmp_workspace / "large.txt"
+    large_file.write_text("x" * 1000)
+
+    # Should fail immediately without retries
+    start_time = time.monotonic()
+    with pytest.raises(OSError, match="too large"):
+        await fs.read_file(coding_deps, "large.txt")
+    elapsed = time.monotonic() - start_time
+
+    # Should be instant (no retries, which would add delays)
+    assert elapsed < 0.5, "File too large error should not be retried"
