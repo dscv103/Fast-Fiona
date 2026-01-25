@@ -238,27 +238,27 @@ async def test_git_status_outside_workspace(
 @pytest.mark.anyio
 async def test_git_status_caching(git_repo: CodingDependencies) -> None:
     """Test that git_status returns cached results for same workspace/cwd."""
-    import time
+    from unittest.mock import AsyncMock, patch
 
     # Clear cache before test
     git._git_status_cache.clear()
 
-    # First call - cache miss
+    # First call - cache miss (should call subprocess)
     result1 = await git.git_status(git_repo)
 
-    # Second call - should be cache hit (instant)
-    start = time.time()
-    result2 = await git.git_status(git_repo)
-    elapsed = time.time() - start
+    # Patch anyio.run_process to track if it's called on second invocation
+    with patch("backend.app.tools.git.anyio.run_process", new_callable=AsyncMock) as mock_proc:
+        # Second call - should be cache hit (subprocess not called)
+        result2 = await git.git_status(git_repo)
 
-    # Results should be identical
+        # Subprocess should not have been called for cached result
+        mock_proc.assert_not_called()
+
+    # Results should be value-equal
     assert result1.is_repository == result2.is_repository
     assert result1.changed == result2.changed
     assert result1.staged == result2.staged
     assert result1.untracked == result2.untracked
-
-    # Cached call should be nearly instant (< 10ms)
-    assert elapsed < 0.01, f"Cached call took {elapsed}s, expected < 0.01s"
 
     # Verify cache has an entry
     assert len(git._git_status_cache) > 0
@@ -350,21 +350,23 @@ async def test_git_status_cache_isolation_by_workspace(
 
 
 @pytest.mark.anyio
-async def test_git_status_cache_returns_same_object(
+async def test_git_status_cache_returns_consistent_values(
     git_repo: CodingDependencies,
 ) -> None:
-    """Test that cached calls return the exact same object."""
+    """Test that cached calls return consistent values using the cache."""
     # Clear cache before test
     git._git_status_cache.clear()
 
     # First call - cache miss
     result1 = await git.git_status(git_repo)
 
-    # Second call - should return same cached object
+    # Second call - should use cached result
     result2 = await git.git_status(git_repo)
 
-    # Should be the exact same object (identity check)
-    assert result1 is result2
+    # Results should be value-equal, without relying on object identity
+    assert result1 == result2
+    # Cache should contain a single entry for this workspace
+    assert len(git._git_status_cache) == 1
 
 
 # Tests for git_diff function
