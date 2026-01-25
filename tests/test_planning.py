@@ -557,3 +557,141 @@ class TestPlanSerialization:
         assert "step_1" in json_str
         assert "run_tests" in json_str
         assert "pytest -v" in json_str
+
+
+class TestSessionStorePlanMethods:
+    """Tests for SessionStore plan storage methods."""
+
+    def test_store_and_get_plan(self, tmp_path) -> None:
+        """Test storing and retrieving a plan."""
+        from backend.app.session import SessionStore
+
+        store = SessionStore()
+        store.get_or_create("session_1", str(tmp_path))
+
+        plan_data = {
+            "plan_id": "plan_1",
+            "session_id": "session_1",
+            "title": "Test Plan",
+            "steps": [],
+        }
+
+        store.store_plan("session_1", "plan_1", plan_data)
+        retrieved = store.get_plan("session_1", "plan_1")
+
+        assert retrieved is not None
+        assert retrieved["plan_id"] == "plan_1"
+        assert retrieved["title"] == "Test Plan"
+
+    def test_update_plan(self, tmp_path) -> None:
+        """Test updating a plan."""
+        from backend.app.session import SessionStore
+
+        store = SessionStore()
+        store.get_or_create("session_1", str(tmp_path))
+
+        plan_data = {"plan_id": "plan_1", "title": "Original Title"}
+        store.store_plan("session_1", "plan_1", plan_data)
+
+        updated_data = {"plan_id": "plan_1", "title": "Updated Title"}
+        result = store.update_plan("session_1", "plan_1", updated_data)
+
+        assert result is True
+        retrieved = store.get_plan("session_1", "plan_1")
+        assert retrieved["title"] == "Updated Title"
+
+    def test_list_plans(self, tmp_path) -> None:
+        """Test listing plans in a session."""
+        from backend.app.session import SessionStore
+
+        store = SessionStore()
+        store.get_or_create("session_1", str(tmp_path))
+
+        store.store_plan("session_1", "plan_1", {"plan_id": "plan_1"})
+        store.store_plan("session_1", "plan_2", {"plan_id": "plan_2"})
+
+        plan_ids = store.list_plans("session_1")
+
+        assert len(plan_ids) == 2
+        assert "plan_1" in plan_ids
+        assert "plan_2" in plan_ids
+
+    def test_delete_plan(self, tmp_path) -> None:
+        """Test deleting a plan."""
+        from backend.app.session import SessionStore
+
+        store = SessionStore()
+        store.get_or_create("session_1", str(tmp_path))
+
+        store.store_plan("session_1", "plan_1", {"plan_id": "plan_1"})
+        assert store.get_plan("session_1", "plan_1") is not None
+
+        result = store.delete_plan("session_1", "plan_1")
+
+        assert result is True
+        assert store.get_plan("session_1", "plan_1") is None
+
+    def test_delete_active_plan_updates_session_state(self, tmp_path) -> None:
+        """Test that deleting active plan updates session state."""
+        from backend.app.session import SessionStore
+
+        store = SessionStore()
+        session = store.get_or_create("session_1", str(tmp_path))
+
+        store.store_plan("session_1", "plan_1", {"plan_id": "plan_1"})
+        store.set_active_plan("session_1", "plan_1")
+
+        assert session.active_plan_id == "plan_1"
+        assert session.state == "executing_plan"
+
+        store.delete_plan("session_1", "plan_1")
+
+        assert session.active_plan_id is None
+        assert session.state == "active"
+
+    def test_set_active_plan(self, tmp_path) -> None:
+        """Test setting active plan."""
+        from backend.app.session import SessionStore
+
+        store = SessionStore()
+        session = store.get_or_create("session_1", str(tmp_path))
+
+        store.store_plan("session_1", "plan_1", {"plan_id": "plan_1"})
+        result = store.set_active_plan("session_1", "plan_1")
+
+        assert result is True
+        assert session.active_plan_id == "plan_1"
+        assert session.state == "executing_plan"
+
+    def test_get_active_plan(self, tmp_path) -> None:
+        """Test getting active plan."""
+        from backend.app.session import SessionStore
+
+        store = SessionStore()
+        store.get_or_create("session_1", str(tmp_path))
+
+        plan_data = {"plan_id": "plan_1", "title": "Active Plan"}
+        store.store_plan("session_1", "plan_1", plan_data)
+        store.set_active_plan("session_1", "plan_1")
+
+        active_plan = store.get_active_plan("session_1")
+
+        assert active_plan is not None
+        assert active_plan["title"] == "Active Plan"
+
+    def test_clear_active_plan(self, tmp_path) -> None:
+        """Test clearing active plan."""
+        from backend.app.session import SessionStore
+
+        store = SessionStore()
+        session = store.get_or_create("session_1", str(tmp_path))
+
+        store.store_plan("session_1", "plan_1", {"plan_id": "plan_1"})
+        store.set_active_plan("session_1", "plan_1")
+
+        assert session.active_plan_id == "plan_1"
+
+        store.set_active_plan("session_1", None)
+
+        assert session.active_plan_id is None
+        assert session.state == "active"

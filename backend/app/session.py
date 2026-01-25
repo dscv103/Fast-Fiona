@@ -381,9 +381,13 @@ class SessionStore:
             del session.plans[plan_id]
             session.last_activity = datetime.now()
 
-            # Clear active plan if it was deleted
+            # Clear active plan if it was deleted and update session state
             if session.active_plan_id == plan_id:
                 session.active_plan_id = None
+                if session.pending_approvals:
+                    session.state = "waiting_approval"
+                else:
+                    session.state = "active"
 
             logger.info(f"Deleted plan {plan_id} from session {session_id}")
             return True

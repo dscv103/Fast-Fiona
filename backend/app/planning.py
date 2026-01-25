@@ -11,7 +11,7 @@ The planning system supports:
 - Progressive status updates for edge cases (failing tests, lint errors, etc.)
 
 Example:
-    from backend.app.planning import Plan, PlanStep, PlanStatus
+    from backend.app.planning import Plan, PlanStep, PlanStatus, StepAction
 
     # Create a plan
     plan = Plan(
@@ -21,13 +21,13 @@ Example:
         steps=[
             PlanStep(
                 step_id="step_1",
-                action="create_file",
+                action=StepAction.create_file,
                 file_path="src/auth.py",
                 description="Create authentication module",
             ),
             PlanStep(
                 step_id="step_2",
-                action="run_command",
+                action=StepAction.run_command,
                 command="pytest tests/test_auth.py",
                 description="Run authentication tests",
             ),
@@ -386,15 +386,25 @@ class Plan(BaseModel):
             **kwargs: Attributes to update
 
         Returns:
-            True if step was found and updated
+            True if step was found and updated and the update passed validation.
         """
         step = self.get_step_by_id(step_id)
         if step is None:
             return False
 
-        for key, value in kwargs.items():
-            if hasattr(step, key):
-                setattr(step, key, value)
+        try:
+            # Use Pydantic's validated update mechanism to avoid silently
+            # setting invalid values on the nested PlanStep instance.
+            updated_step = step.model_copy(update=kwargs)
+        except Exception:
+            logger.exception("Failed to update plan step %s with %r", step_id, kwargs)
+            return False
+
+        # Replace the existing step in the list with the validated copy.
+        for idx, existing_step in enumerate(self.steps):
+            if existing_step is step:
+                self.steps[idx] = updated_step
+                break
 
         self.updated_at = datetime.now()
         return True

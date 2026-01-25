@@ -8,7 +8,6 @@ Includes CodePlan-style repository-level planning capabilities.
 from __future__ import annotations
 
 import logging
-import shlex
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -27,6 +26,7 @@ from backend.app.schemas import (
     DeferredToolRequest,
     DeferredToolResult,
     ExecutionMode,
+    PlanStatusEnum,
 )
 from backend.app.session import get_session_store
 from backend.app.tools import fs, git, shell
@@ -530,7 +530,7 @@ async def handle_plan_request(
             title=plan.title,
             description=plan.description,
             steps=[step.model_dump() for step in plan.steps],
-            status=plan.status.value,
+            status=PlanStatusEnum(plan.status.value),
             message=f"Plan generated with {len(plan.steps)} steps. "
             f"Use mode='plan_and_execute' to execute.",
         )
@@ -556,14 +556,32 @@ async def handle_plan_request(
             step = result.get("pending_step")
             if step:
                 tool_call_id = f"plan_step_{step.step_id}"
+
+                # Map the high-level plan step into a concrete tool call that
+                # the tool execution layer understands. We avoid passing the
+                # StepAction enum value directly, and instead choose between
+                # "write_file" and "execute_shell" with the correct argument keys.
+                if getattr(step, "command", None):
+                    deferred_tool_name = "execute_shell"
+                    deferred_arguments: dict[str, Any] = {"command": step.command}
+                elif getattr(step, "file_path", None) is not None:
+                    deferred_tool_name = "write_file"
+                    deferred_arguments = {
+                        "path": step.file_path,
+                        "content": step.content or "",
+                        "reason": step.description,
+                    }
+                else:
+                    # Fallback to a no-op shell command if no actionable data
+                    # is present. This keeps the structure valid; the approval
+                    # handler can still rely on plan_id/step_id to run the step.
+                    deferred_tool_name = "execute_shell"
+                    deferred_arguments = {"command": "echo 'No-op step'"}
+
                 deferred_request = DeferredToolRequest(
                     tool_call_id=tool_call_id,
-                    tool_name=step.action.value,
-                    arguments={
-                        "file_path": step.file_path,
-                        "content": step.content,
-                        "command": step.command,
-                    },
+                    tool_name=deferred_tool_name,
+                    arguments=deferred_arguments,
                     reason=step.description,
                 )
                 session_store.add_pending_approval(
@@ -584,12 +602,17 @@ async def handle_plan_request(
 
         # Return plan status
         progress = plan.get_progress()
+
+        # Clear active plan if plan has finished (completed or failed)
+        if plan.status in {PlanStatus.completed, PlanStatus.failed}:
+            session_store.set_active_plan(request.session_id, None)
+
         return AgentRunPlan(
             plan_id=plan.plan_id,
             title=plan.title,
             description=plan.description,
             steps=[step.model_dump() for step in plan.steps],
-            status=plan.status.value,
+            status=PlanStatusEnum(plan.status.value),
             message=f"Plan execution: {progress['completed']}/{progress['total']} steps completed, "
             f"{progress['failed']} failed, {progress['pending']} pending",
         )
@@ -758,6 +781,9 @@ async def execute_plan_steps(
 
         # Check if step requires approval
         if step.requires_approval and step.status == PlanStatus.pending:
+            # Mark step as blocked awaiting approval so subsequent calls
+            # know this step is pending user action
+            step.mark_blocked("Awaiting approval")
             return {
                 "requires_approval": True,
                 "pending_step": step,
@@ -889,18 +915,14 @@ async def execute_single_step(step: PlanStep, deps: CodingDependencies, session_
     elif step.action == StepAction.delete_file:
         if not step.file_path:
             raise ValueError("Delete file step requires a file path")
-        # Use shell command for deletion with proper escaping (respects approval flow)
-        # shlex.quote ensures safe command construction
-        safe_path = shlex.quote(step.file_path)
-        result = await shell.execute_shell(
-            deps,
-            f"rm {safe_path}",
-            timeout_sec=30,
-            cwd=".",
-            allow_network=False,
-        )
-        if result.exit_code != 0:
-            raise RuntimeError(f"Delete failed: {result.stderr}")
+        # Resolve the file path within the workspace to prevent path traversal
+        resolved_path = deps.resolve_safe_path(step.file_path)
+        try:
+            resolved_path.unlink()
+        except FileNotFoundError as exc:
+            raise RuntimeError(f"Delete failed: file not found: {step.file_path}") from exc
+        except OSError as exc:
+            raise RuntimeError(f"Delete failed: {exc}") from exc
         return f"Deleted file: {step.file_path}"
 
     elif step.action == StepAction.git_operation:

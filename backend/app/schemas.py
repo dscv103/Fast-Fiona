@@ -154,6 +154,21 @@ class GitDiffArgs(BaseModel):
 # Plan-related response types
 
 
+class PlanStatusEnum(str, Enum):
+    """
+    Status of a plan or plan step for API responses.
+
+    Mirrors backend.app.planning.PlanStatus for API serialization.
+    """
+
+    pending = "pending"
+    in_progress = "in_progress"
+    completed = "completed"
+    failed = "failed"
+    blocked = "blocked"
+    skipped = "skipped"
+
+
 class AgentRunPlan(BaseModel):
     """Response containing a generated plan."""
 
@@ -162,7 +177,7 @@ class AgentRunPlan(BaseModel):
     title: str
     description: str | None = None
     steps: list[dict[str, Any]] = Field(default_factory=list)
-    status: str = "pending"
+    status: PlanStatusEnum = PlanStatusEnum.pending
     message: str | None = None
 
 
@@ -170,6 +185,6 @@ class PlanStepResult(BaseModel):
     """Result of executing a single plan step."""
 
     step_id: str
-    status: str
+    status: PlanStatusEnum
     result: str | None = None
     error: str | None = None
