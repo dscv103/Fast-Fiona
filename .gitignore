@@ -103,3 +103,6 @@ TOOL_SUMMARY.md
 
 toLoadCredit.csv
 toLoadDebit.csv
+
+# Security scan reports
+bandit-report.json

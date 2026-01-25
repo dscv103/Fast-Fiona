@@ -14,6 +14,7 @@ from uuid import uuid4
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from glom import glom
 
 from backend.app.deps import CodingDependencies
 from backend.app.planning import Plan, PlanStatus, PlanStep, StepAction
@@ -118,12 +119,12 @@ async def execute_tool_call(
             deps,
             args["path"],
             args["content"],
-            args.get("reason", "No reason provided"),
+            glom(args, "reason", default="No reason provided"),
         )
         return {"success": True, "message": result}
 
     elif tool_name == "list_files":
-        files = await fs.list_files(deps, args.get("directory", "."))
+        files = await fs.list_files(deps, glom(args, "directory", default="."))
         return {"success": True, "files": files}
 
     elif tool_name == "apply_patch":
@@ -131,7 +132,7 @@ async def execute_tool_call(
             deps,
             args["path"],
             args["patch"],
-            args.get("reason", "No reason provided"),
+            glom(args, "reason", default="No reason provided"),
         )
         return {"success": True, "message": result}
 
@@ -139,15 +140,15 @@ async def execute_tool_call(
         matches = await fs.search_files(
             deps,
             args["pattern"],
-            args.get("directory", "."),
-            args.get("file_glob", "**/*"),
-            args.get("max_matches", DEFAULT_MAX_SEARCH_MATCHES),
+            glom(args, "directory", default="."),
+            glom(args, "file_glob", default="**/*"),
+            glom(args, "max_matches", default=DEFAULT_MAX_SEARCH_MATCHES),
         )
         return {"success": True, "matches": matches}
 
     # Git tools
     elif tool_name == "git_status":
-        status = await git.git_status(deps, args.get("cwd", "."))
+        status = await git.git_status(deps, glom(args, "cwd", default="."))
         return {
             "success": status.is_repository and status.error is None,
             "is_repository": status.is_repository,
@@ -160,10 +161,10 @@ async def execute_tool_call(
     elif tool_name == "git_diff":
         diff = await git.git_diff(
             deps,
-            args.get("cwd", "."),
-            args.get("ref1"),
-            args.get("ref2"),
-            args.get("file_path"),
+            glom(args, "cwd", default="."),
+            glom(args, "ref1", default=None),
+            glom(args, "ref2", default=None),
+            glom(args, "file_path", default=None),
         )
         return {"success": True, "diff": diff}
 
@@ -181,9 +182,9 @@ async def execute_tool_call(
         result = await shell.execute_shell(
             deps,
             command,
-            args.get("timeout_sec", 900),
-            args.get("cwd", "."),
-            args.get("allow_network", False),
+            glom(args, "timeout_sec", default=900),
+            glom(args, "cwd", default="."),
+            glom(args, "allow_network", default=False),
         )
         return {
             "success": result.exit_code == 0,
