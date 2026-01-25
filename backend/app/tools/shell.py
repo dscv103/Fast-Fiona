@@ -26,8 +26,8 @@ from backend.app.deps import CodingDependencies
 
 logger = logging.getLogger(__name__)
 
-# Shell metacharacters that allow command chaining/injection
-SHELL_METACHARACTERS = re.compile(r"[;&|`$()]")
+# Shell metacharacters and control chars that allow command chaining/injection
+SHELL_METACHARACTERS = re.compile(r"[;&|`$()\r\n]")
 
 # Allowed environment variables for shell execution (safe subset)
 SAFE_ENV_VARS = {"PATH", "HOME", "USER", "SHELL", "TERM", "LANG", "LC_ALL"}
@@ -117,7 +117,9 @@ def requires_approval(deps: CodingDependencies, command: str) -> bool:
     try:
         parts = shlex.split(command)
         if not parts:
-            return False
+            # Treat empty/whitespace-only commands as requiring approval,
+            # consistent with the behavior for other unparseable commands.
+            return True
         base_command = parts[0]
 
         # Check if it's a destructive command
@@ -199,10 +201,11 @@ async def execute_shell(
 
     timed_out = False
     try:
-        # Execute via /bin/bash -lc with timeout and restricted environment
+        # Execute via bash with --noprofile --norc to avoid loading startup files
+        # This prevents unexpected side effects from user/system shell configuration
         with anyio.fail_after(timeout_sec):
             process = await anyio.run_process(
-                ["/bin/bash", "-lc", command],
+                ["/bin/bash", "--noprofile", "--norc", "-c", command],
                 cwd=safe_cwd,
                 env=safe_env,
                 check=False,

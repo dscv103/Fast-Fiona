@@ -52,14 +52,6 @@ class FsWriteArgs(BaseModel):
     reason: str
 
 
-class FsApplyPatchArgs(BaseModel):
-    """Arguments for applying a patch to a file."""
-
-    path: str
-    patch: str
-    reason: str
-
-
 class ShellRunArgs(BaseModel):
     """Arguments for running a shell command."""
 

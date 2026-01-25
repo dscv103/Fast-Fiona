@@ -3,12 +3,9 @@
 from __future__ import annotations
 
 import pytest
-from faker import Faker
 
 from backend.app.deps import CodingDependencies
 from backend.app.tools import shell
-
-fake = Faker()
 
 
 def test_is_command_allowed_basic(coding_deps: CodingDependencies) -> None:
@@ -93,8 +90,11 @@ def test_not_requires_approval_safe_commands(
 def test_requires_approval_unparseable(
     coding_deps: CodingDependencies,
 ) -> None:
-    """Test that unparseable commands require approval."""
+    """Test that unparseable and empty commands require approval."""
     assert shell.requires_approval(coding_deps, "ls 'unterminated")
+    # Empty/whitespace-only commands also require approval
+    assert shell.requires_approval(coding_deps, "")
+    assert shell.requires_approval(coding_deps, "   ")
 
 
 @pytest.mark.anyio
@@ -240,6 +240,14 @@ async def test_execute_shell_blocks_command_chaining(
     # Backticks
     with pytest.raises(ValueError, match="not allowed"):
         await shell.execute_shell(coding_deps, "echo `whoami`")
+
+    # Newline characters (command chaining via newlines)
+    with pytest.raises(ValueError, match="not allowed"):
+        await shell.execute_shell(coding_deps, "echo test\nrm file")
+
+    # Carriage return
+    with pytest.raises(ValueError, match="not allowed"):
+        await shell.execute_shell(coding_deps, "echo test\rrm file")
 
 
 @pytest.mark.anyio

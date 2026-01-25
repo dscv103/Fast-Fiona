@@ -11,7 +11,6 @@ from backend.app.schemas import (
     AgentRunFinal,
     AgentRunRequest,
     FileDiff,
-    FsApplyPatchArgs,
     FsWriteArgs,
     ShellRunArgs,
 )
@@ -137,27 +136,6 @@ def test_fs_write_args_creation() -> None:
     assert args.reason
 
 
-def test_fs_apply_patch_args_creation() -> None:
-    """Test creating FsApplyPatchArgs."""
-    patch = """
---- a/file.txt
-+++ b/file.txt
-@@ -1,3 +1,3 @@
--old line
-+new line
-"""
-    args = FsApplyPatchArgs(
-        path=fake.file_path(),
-        patch=patch,
-        reason=fake.sentence(),
-    )
-
-    assert args.path
-    assert args.patch
-    assert args.reason
-    assert "---" in args.patch
-
-
 def test_shell_run_args_defaults() -> None:
     """Test ShellRunArgs default values."""
     args = ShellRunArgs(command="ls -la")
@@ -242,7 +220,6 @@ def test_all_schemas_have_repr() -> None:
             description=fake.sentence(),
         ),
         FsWriteArgs(path=fake.file_path(), content=fake.text(), reason=fake.sentence()),
-        FsApplyPatchArgs(path=fake.file_path(), patch="diff content", reason=fake.sentence()),
         ShellRunArgs(command="ls"),
     ]
 

@@ -88,9 +88,13 @@ async def write_file(deps: CodingDependencies, file_path: str, content: str, rea
         # Use file locking for concurrent write protection
         lock_path = safe_path.with_suffix(safe_path.suffix + ".lock")
 
-        with FileLock(str(lock_path), timeout=30):
-            # Write file asynchronously
-            await anyio.Path(safe_path).write_text(content, encoding="utf-8")
+        def _write_with_lock() -> None:
+            # This runs in a worker thread to avoid blocking the event loop
+            with FileLock(str(lock_path), timeout=30):
+                safe_path.write_text(content, encoding="utf-8")
+
+        # Offload blocking lock acquisition and write to a worker thread
+        await anyio.to_thread.run_sync(_write_with_lock)
 
         logger.info(f"Wrote file: {file_path} ({len(content)} chars) - Reason: {reason}")
         return f"Successfully wrote {len(content)} characters to {file_path}"
