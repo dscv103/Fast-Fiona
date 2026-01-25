@@ -844,23 +844,23 @@ async def test_search_files_retry_on_transient_failure(
 
 
 @pytest.mark.anyio
-async def test_read_file_fails_after_max_retries(
+async def test_read_file_exhausts_retries_on_persistent_transient_failure(
     coding_deps: CodingDependencies,
     tmp_workspace: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Test that read_file raises after exhausting all retries."""
+    """Test that read_file raises after exhausting all retries on transient failures."""
     # Create a test file
     test_file = tmp_workspace / "max_retry_test.txt"
     test_file.write_text("test content")
 
     async def always_fail(*args: object, **kwargs: object) -> str:
-        raise OSError("Permanent failure - disk unavailable")
+        raise OSError("Transient failure - disk temporarily unavailable")
 
     monkeypatch.setattr(anyio.Path, "read_text", always_fail)
 
     # Should fail after all retries
-    with pytest.raises(OSError, match="Permanent failure"):
+    with pytest.raises(OSError, match="Transient failure"):
         await fs.read_file(coding_deps, "max_retry_test.txt")
 
 
@@ -891,3 +891,48 @@ async def test_file_too_large_not_retried(
 
     # Should be instant (no retries, which would add delays)
     assert elapsed < 0.5, "File too large error should not be retried"
+
+
+@pytest.mark.anyio
+async def test_file_not_found_not_retried(
+    coding_deps: CodingDependencies,
+) -> None:
+    """Test that FileNotFoundError is not retried (permanent error)."""
+    import time
+
+    # Should fail immediately without retries
+    start_time = time.monotonic()
+    with pytest.raises(FileNotFoundError):
+        await fs.read_file(coding_deps, "nonexistent_file_12345.txt")
+    elapsed = time.monotonic() - start_time
+
+    # Should be instant (no retries, which would add delays)
+    assert elapsed < 0.5, "FileNotFoundError should not be retried"
+
+
+@pytest.mark.anyio
+async def test_permission_error_not_retried(
+    coding_deps: CodingDependencies,
+    tmp_workspace: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Test that PermissionError is not retried (permanent error)."""
+    import time
+
+    # Create a test file
+    test_file = tmp_workspace / "permission_test.txt"
+    test_file.write_text("test content")
+
+    async def permission_denied(*args: object, **kwargs: object) -> str:
+        raise PermissionError("Permission denied")
+
+    monkeypatch.setattr(anyio.Path, "read_text", permission_denied)
+
+    # Should fail immediately without retries
+    start_time = time.monotonic()
+    with pytest.raises(PermissionError, match="Permission denied"):
+        await fs.read_file(coding_deps, "permission_test.txt")
+    elapsed = time.monotonic() - start_time
+
+    # Should be instant (no retries, which would add delays)
+    assert elapsed < 0.5, "PermissionError should not be retried"

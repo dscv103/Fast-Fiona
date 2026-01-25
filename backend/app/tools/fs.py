@@ -31,9 +31,9 @@ MAX_SEARCH_MATCHES_LIMIT = 10000  # Hard limit to prevent resource exhaustion
 T = TypeVar("T")
 
 # Exceptions that indicate transient failures and should be retried
+# Note: IOError is an alias for OSError in Python 3.3+, so only OSError is included
 TRANSIENT_IO_ERRORS = (
     OSError,
-    IOError,
     BlockingIOError,
     TimeoutError,
 )
@@ -78,16 +78,19 @@ def async_retry(
                 try:
                     return await func(*args, **kwargs)
                 except exceptions as e:
-                    # Don't retry on permanent errors
+                    # Don't retry on permanent errors (subclasses of OSError)
                     if isinstance(e, (FileNotFoundError, PermissionError, IsADirectoryError)):
                         raise
 
-                    # Check for permanent error conditions in OSError messages
+                    # Check if the exception was caused by a permanent encoding error
+                    # UnicodeDecodeError is not in TRANSIENT_IO_ERRORS, but when wrapped
+                    # in OSError by read_file, we need to detect it via the cause chain
+                    if e.__cause__ is not None and isinstance(e.__cause__, UnicodeDecodeError):
+                        raise
+
+                    # Check for file size validation errors (permanent, not transient)
                     error_msg = str(e).lower()
-                    if any(
-                        pattern in error_msg
-                        for pattern in ("too large", "cannot decode", "utf-8")
-                    ):
+                    if "too large" in error_msg:
                         raise
 
                     last_exception = e
@@ -102,6 +105,9 @@ def async_retry(
             # All retries exhausted, re-raise the last exception
             if last_exception is not None:
                 raise last_exception
+            # Safety net: this branch should be unreachable under current logic,
+            # but is kept to guard against future changes that might violate
+            # the invariant that last_exception is set before exiting the loop.
             raise RuntimeError("Unexpected error in retry logic")
 
         return wrapper
@@ -414,8 +420,8 @@ async def _read_file_content(file_path: Path) -> str:
         File contents as string
 
     Raises:
-        UnicodeDecodeError: If file cannot be decoded as UTF-8
-        OSError: If file cannot be read
+        UnicodeDecodeError: If file cannot be decoded as UTF-8 (NOT retried - permanent error)
+        OSError: If file cannot be read after all retry attempts
     """
     return await anyio.Path(file_path).read_text(encoding="utf-8")
 
