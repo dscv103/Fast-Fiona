@@ -7,11 +7,13 @@ with proper locking and validation.
 
 from __future__ import annotations
 
+import functools
 import logging
 import re
 import tempfile
+from collections.abc import Callable, Coroutine
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeVar
 
 import anyio
 import attr
@@ -25,7 +27,95 @@ logger = logging.getLogger(__name__)
 DEFAULT_MAX_SEARCH_MATCHES = 100
 MAX_SEARCH_MATCHES_LIMIT = 10000  # Hard limit to prevent resource exhaustion
 
+# Type variable for async retry decorator
+T = TypeVar("T")
 
+# Exceptions that indicate transient failures and should be retried
+# Note: IOError is an alias for OSError in Python 3.3+, so only OSError is included
+TRANSIENT_IO_ERRORS = (
+    OSError,
+    BlockingIOError,
+    TimeoutError,
+)
+
+
+def async_retry(
+    tries: int = 3,
+    delay: float = 1,
+    backoff: float = 2,
+    exceptions: type[BaseException] | tuple[type[BaseException], ...] = TRANSIENT_IO_ERRORS,
+) -> Callable[
+    [Callable[..., Coroutine[Any, Any, T]]], Callable[..., Coroutine[Any, Any, T]]
+]:
+    """
+    Async-compatible retry decorator for coroutines.
+
+    Args:
+        tries: Maximum number of attempts (default: 3)
+        delay: Initial delay between retries in seconds (default: 1)
+        backoff: Multiplier applied to delay between attempts (default: 2)
+        exceptions: Exception type(s) to catch and retry on (default: TRANSIENT_IO_ERRORS)
+
+    Returns:
+        Decorated async function with retry logic
+
+    Note:
+        Only transient I/O errors are retried by default. Permanent errors like
+        FileNotFoundError, ValueError, and PermissionError are NOT retried.
+    """
+    if tries < 1:
+        raise ValueError("tries must be at least 1")
+
+    def decorator(
+        func: Callable[..., Coroutine[Any, Any, T]],
+    ) -> Callable[..., Coroutine[Any, Any, T]]:
+        @functools.wraps(func)
+        async def wrapper(*args: Any, **kwargs: Any) -> T:
+            current_delay = delay
+            last_exception: BaseException | None = None
+
+            for attempt in range(tries):
+                try:
+                    return await func(*args, **kwargs)
+                except exceptions as e:
+                    # Don't retry on permanent errors (subclasses of OSError)
+                    if isinstance(e, (FileNotFoundError, PermissionError, IsADirectoryError)):
+                        raise
+
+                    # Check if the exception was caused by a permanent encoding error
+                    # UnicodeDecodeError is not in TRANSIENT_IO_ERRORS, but when wrapped
+                    # in OSError by read_file, we need to detect it via the cause chain
+                    if e.__cause__ is not None and isinstance(e.__cause__, UnicodeDecodeError):
+                        raise
+
+                    # Check for file size validation errors (permanent, not transient)
+                    error_msg = str(e).lower()
+                    if "too large" in error_msg:
+                        raise
+
+                    last_exception = e
+                    if attempt < tries - 1:
+                        logger.warning(
+                            f"Retry {attempt + 1}/{tries} for {func.__name__}: {e}. "
+                            f"Waiting {current_delay}s before next attempt."
+                        )
+                        await anyio.sleep(current_delay)
+                        current_delay *= backoff
+
+            # All retries exhausted, re-raise the last exception
+            if last_exception is not None:
+                raise last_exception
+            # Safety net: this branch should be unreachable under current logic,
+            # but is kept to guard against future changes that might violate
+            # the invariant that last_exception is set before exiting the loop.
+            raise RuntimeError("Unexpected error in retry logic")
+
+        return wrapper
+
+    return decorator
+
+
+@async_retry(tries=3, delay=1, backoff=2)
 async def read_file(deps: CodingDependencies, file_path: str) -> str:
     """
     Read file contents safely within workspace.
@@ -70,6 +160,7 @@ async def read_file(deps: CodingDependencies, file_path: str) -> str:
         raise
 
 
+@async_retry(tries=3, delay=1, backoff=2)
 async def write_file(deps: CodingDependencies, file_path: str, content: str, reason: str) -> str:
     """
     Write content to file within workspace.
@@ -164,6 +255,7 @@ class SearchMatch:
     line_content: str
 
 
+@async_retry(tries=3, delay=1, backoff=2)
 async def apply_patch(deps: CodingDependencies, file_path: str, patch: str, reason: str) -> str:
     """
     Apply a unified diff patch to a file atomically.
@@ -316,6 +408,24 @@ def _apply_unified_diff(original_lines: list[str], patch: str) -> list[str]:
     return result
 
 
+@async_retry(tries=3, delay=1, backoff=2)
+async def _read_file_content(file_path: Path) -> str:
+    """
+    Read file content with retry for transient failures.
+
+    Args:
+        file_path: Path to the file to read
+
+    Returns:
+        File contents as string
+
+    Raises:
+        UnicodeDecodeError: If file cannot be decoded as UTF-8 (NOT retried - permanent error)
+        OSError: If file cannot be read after all retry attempts
+    """
+    return await anyio.Path(file_path).read_text(encoding="utf-8")
+
+
 async def search_files(
     deps: CodingDependencies,
     pattern: str,
@@ -387,8 +497,8 @@ async def search_files(
                     logger.debug(f"Skipping large file: {file_path}")
                     continue
 
-                # Read file content
-                content = await anyio.Path(file_path).read_text(encoding="utf-8")
+                # Read file content with retry for transient failures
+                content = await _read_file_content(file_path)
 
                 # Search each line
                 for line_num, line in enumerate(content.splitlines(), start=1):
