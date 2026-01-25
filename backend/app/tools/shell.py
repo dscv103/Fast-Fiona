@@ -6,8 +6,10 @@ enforcement and timeout handling.
 
 Security considerations:
 - Commands are validated against allow-list and deny-list
-- Shell metacharacters (&&, ||, ;, |) are blocked to prevent command chaining
+- Shell metacharacters are blocked to prevent command chaining and injection
 - Command substitution ($(), ``) is blocked
+- Redirects (<, >) are blocked to prevent file overwrite attacks
+- Wildcards (*, ?, []) are blocked to prevent unintended expansion
 - Destructive commands require human approval
 - Environment is restricted to essential variables only
 """
@@ -26,8 +28,33 @@ from backend.app.deps import CodingDependencies
 
 logger = logging.getLogger(__name__)
 
-# Shell metacharacters and control chars that allow command chaining/injection
-SHELL_METACHARACTERS = re.compile(r"[;&|`$()\r\n]")
+# Shell metacharacters that enable command injection, chaining, or unintended expansion.
+# This regex blocks all characters that could be exploited for:
+#   ;     - command separator (allows executing multiple commands)
+#   &     - background execution / AND operator (cmd1 && cmd2)
+#   |     - pipe operator / OR operator (cmd1 || cmd2)
+#   `     - command substitution (legacy backtick syntax)
+#   $     - variable expansion / command substitution ($VAR, $(cmd))
+#   <     - input redirection (could read sensitive files)
+#   >     - output redirection (could overwrite files)
+#   {     - brace expansion (echo {a,b,c} -> a b c)
+#   }     - brace expansion closing
+#   (     - subshell execution / command grouping
+#   )     - subshell execution closing
+#   [     - character class / test command
+#   ]     - character class closing
+#   *     - wildcard (matches any characters, e.g., rm * is dangerous)
+#   ?     - wildcard (matches single character)
+#   ~     - home directory expansion (~/ -> /home/user/)
+#   #     - comment character (can hide commands after it)
+#   !     - history expansion / negation in bash
+#   \n    - newline (allows injecting additional commands)
+#   \r    - carriage return (allows injecting additional commands)
+#
+# Security: This is defense-in-depth alongside the allow-list.
+# Even if a command starts with an allowed prefix, blocking metacharacters
+# prevents injection of additional commands or arguments.
+SHELL_METACHARACTERS = re.compile(r"[;&|`$<>{}()\[\]*?~#!\r\n]")
 
 # Allowed environment variables for shell execution (safe subset)
 SAFE_ENV_VARS = {"PATH", "HOME", "USER", "SHELL", "TERM", "LANG", "LC_ALL"}
@@ -49,7 +76,24 @@ def _get_safe_env() -> dict[str, str]:
 
 
 def _contains_shell_metacharacters(command: str) -> bool:
-    """Check if command contains potentially dangerous shell metacharacters."""
+    """
+    Check if command contains shell metacharacters.
+
+    Blocks all characters that could enable command injection,
+    command chaining, or unintended expansion.
+
+    Security: This is defense-in-depth alongside the allow-list.
+    Even if a command starts with an allowed prefix, metacharacters
+    prevent injection of additional commands or arguments.
+
+    Blocked characters: ; & | ` $ < > { } ( ) [ ] * ? ~ # ! \\n \\r
+
+    Args:
+        command: Shell command to check
+
+    Returns:
+        True if command contains metacharacters, False otherwise
+    """
     return bool(SHELL_METACHARACTERS.search(command))
 
 

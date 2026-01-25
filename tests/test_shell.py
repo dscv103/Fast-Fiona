@@ -260,3 +260,237 @@ async def test_execute_shell_exit_code(
 
     assert result.exit_code == 42
     assert not result.timed_out
+
+
+# Comprehensive shell metacharacter blocking tests
+class TestShellMetacharacterBlocking:
+    """Test suite for shell metacharacter blocking.
+
+    Security: These tests verify that all dangerous shell metacharacters
+    are blocked to prevent command injection attacks.
+    """
+
+    def test_contains_metacharacters_basic(self) -> None:
+        """Test the internal metacharacter detection function."""
+        # Characters that should be detected as metacharacters
+        assert shell._contains_shell_metacharacters("ls;rm")
+        assert shell._contains_shell_metacharacters("ls&rm")
+        assert shell._contains_shell_metacharacters("ls|rm")
+        assert shell._contains_shell_metacharacters("echo `whoami`")
+        assert shell._contains_shell_metacharacters("echo $USER")
+
+        # Clean commands should not trigger
+        assert not shell._contains_shell_metacharacters("ls -la")
+        assert not shell._contains_shell_metacharacters("cat file.txt")
+        assert not shell._contains_shell_metacharacters("echo hello world")
+
+    @pytest.mark.parametrize(
+        "injection,description",
+        [
+            # Command separators
+            ("ls; rm -rf /", "semicolon - command separator"),
+            ("ls && rm -rf /", "ampersand - AND operator"),
+            ("ls || rm -rf /", "double pipe - OR operator"),
+            ("ls & rm -rf /", "single ampersand - background execution"),
+            # Command substitution
+            ("echo $(whoami)", "dollar paren - command substitution"),
+            ("echo `whoami`", "backtick - command substitution"),
+            ("echo ${USER}", "dollar brace - variable expansion"),
+            # Redirects
+            ("ls > /tmp/leak", "greater than - output redirect"),
+            ("cat < /etc/passwd", "less than - input redirect"),
+            ("ls >> /tmp/leak", "double greater - append redirect"),
+            ("cat << EOF", "here document"),
+            # Subshells and grouping
+            ("(rm -rf /)", "parentheses - subshell"),
+            ("{ rm -rf /; }", "braces - command grouping"),
+            # Wildcards
+            ("rm *", "asterisk - wildcard"),
+            ("rm *.py", "asterisk in pattern"),
+            ("rm file?", "question mark - single char wildcard"),
+            ("rm [a-z]*", "brackets - character class"),
+            # Path expansion
+            ("cat ~/secret.txt", "tilde - home directory expansion"),
+            # Comments (can hide commands)
+            ("ls #rm -rf /", "hash - comment character"),
+            # History expansion
+            ("!!", "double bang - history expansion"),
+            ("!ls", "bang - history expansion"),
+            # Newline injection
+            ("ls\nrm -rf /", "newline - command injection"),
+            ("ls\rrm -rf /", "carriage return - command injection"),
+        ],
+    )
+    def test_injection_vectors_blocked(
+        self, coding_deps: CodingDependencies, injection: str, description: str
+    ) -> None:
+        """Test that various command injection vectors are blocked.
+
+        Security: Each of these injection patterns could be exploited
+        to execute arbitrary commands if not blocked.
+
+        Args:
+            coding_deps: Test dependencies
+            injection: The injection payload to test
+            description: Human-readable description of the attack vector
+        """
+        # The command should be detected as containing metacharacters
+        assert shell._contains_shell_metacharacters(injection), (
+            f"Failed to detect metacharacter in: {description}"
+        )
+        # The command should be rejected by is_command_allowed
+        assert not shell.is_command_allowed(coding_deps, injection), (
+            f"Allowed dangerous command: {description}"
+        )
+
+    @pytest.mark.parametrize(
+        "safe_command",
+        [
+            # Basic commands with flags
+            "ls -la",
+            "ls -la /tmp",
+            "cat file.txt",
+            "grep pattern file.txt",
+            "echo hello world",
+            "echo 'single quotes are safe'",
+            'echo "double quotes are safe"',
+            # Commands with paths containing dots
+            "cat ./file.txt",
+            "ls ../dir",
+            "cat /path/to/file.txt",
+            # Commands with numbers
+            "head -n 10 file.txt",
+            "tail -100 file.txt",
+            # Commands with underscores and hyphens
+            "cat my_file.txt",
+            "cat my-file.txt",
+            # Commands with safe special chars (preserved in quotes by shlex)
+            "echo 'hello, world'",
+            "grep 'search term' file.txt",
+        ],
+    )
+    def test_safe_commands_not_blocked(
+        self, coding_deps: CodingDependencies, safe_command: str
+    ) -> None:
+        """Test that legitimate commands are not falsely blocked.
+
+        Security: False positives would break legitimate use cases.
+        We must ensure the metacharacter regex doesn't over-block.
+
+        Args:
+            coding_deps: Test dependencies
+            safe_command: A legitimate command that should be allowed
+        """
+        # Should not contain blocked metacharacters
+        assert not shell._contains_shell_metacharacters(safe_command), (
+            f"False positive on safe command: {safe_command}"
+        )
+
+    def test_redirect_injection_blocked(
+        self, coding_deps: CodingDependencies
+    ) -> None:
+        """Test that redirect operators are blocked.
+
+        Security: Redirects could be used to:
+        - Overwrite sensitive files (>)
+        - Append to configuration files (>>)
+        - Read sensitive files (<)
+        """
+        # Output redirect
+        assert not shell.is_command_allowed(coding_deps, "ls > /tmp/leak")
+        assert not shell.is_command_allowed(coding_deps, "ls >> /tmp/leak")
+        # Input redirect
+        assert not shell.is_command_allowed(coding_deps, "cat < /etc/passwd")
+        # Combined redirects
+        assert not shell.is_command_allowed(coding_deps, "cat < in > out")
+
+    def test_wildcard_expansion_blocked(
+        self, coding_deps: CodingDependencies
+    ) -> None:
+        """Test that wildcard characters are blocked.
+
+        Security: Wildcards could be used to:
+        - Delete unintended files (rm *)
+        - Access unexpected files (cat *.conf)
+        - Expand to dangerous paths
+        """
+        assert not shell.is_command_allowed(coding_deps, "rm *")
+        assert not shell.is_command_allowed(coding_deps, "rm *.py")
+        assert not shell.is_command_allowed(coding_deps, "cat file?")
+        assert not shell.is_command_allowed(coding_deps, "ls [a-z]*")
+
+    def test_subshell_injection_blocked(
+        self, coding_deps: CodingDependencies
+    ) -> None:
+        """Test that subshell execution is blocked.
+
+        Security: Subshells allow:
+        - Executing arbitrary commands in isolation
+        - Bypassing environment restrictions
+        """
+        assert not shell.is_command_allowed(coding_deps, "(whoami)")
+        assert not shell.is_command_allowed(coding_deps, "echo (test)")
+
+    def test_brace_expansion_blocked(
+        self, coding_deps: CodingDependencies
+    ) -> None:
+        """Test that brace expansion is blocked.
+
+        Security: Brace expansion could:
+        - Generate unintended file lists {1..1000}
+        - Create multiple files at once
+        - Bypass single-command restrictions
+        """
+        assert not shell.is_command_allowed(coding_deps, "echo {1,2,3}")
+        assert not shell.is_command_allowed(coding_deps, "touch file{1..10}")
+
+    def test_home_expansion_blocked(
+        self, coding_deps: CodingDependencies
+    ) -> None:
+        """Test that tilde home directory expansion is blocked.
+
+        Security: Home expansion could:
+        - Access files outside the workspace
+        - Bypass path validation (~/../../etc/passwd)
+        """
+        assert not shell.is_command_allowed(coding_deps, "cat ~/.bashrc")
+        assert not shell.is_command_allowed(coding_deps, "ls ~/")
+
+    def test_comment_injection_blocked(
+        self, coding_deps: CodingDependencies
+    ) -> None:
+        """Test that comment character is blocked.
+
+        Security: Comments could hide malicious commands:
+        - ls #rm -rf / (comment hides dangerous part)
+        - Trick human reviewers
+        """
+        assert not shell.is_command_allowed(coding_deps, "ls #hidden command")
+
+    def test_history_expansion_blocked(
+        self, coding_deps: CodingDependencies
+    ) -> None:
+        """Test that history expansion is blocked.
+
+        Security: History expansion could:
+        - Re-execute previous commands (!!)
+        - Execute commands by pattern (!rm)
+        - Bypass allow-list with historical dangerous commands
+        """
+        assert not shell.is_command_allowed(coding_deps, "!!")
+        assert not shell.is_command_allowed(coding_deps, "!ls")
+        assert not shell.is_command_allowed(coding_deps, "echo !$")
+
+    def test_newline_injection_blocked(
+        self, coding_deps: CodingDependencies
+    ) -> None:
+        """Test that newline characters are blocked.
+
+        Security: Newline injection allows:
+        - Executing multiple commands in one string
+        - Bypassing single-command validation
+        - Hidden command execution
+        """
+        assert not shell.is_command_allowed(coding_deps, "ls\nrm -rf /")
+        assert not shell.is_command_allowed(coding_deps, "ls\rrm -rf /")
+        assert not shell.is_command_allowed(coding_deps, "ls\r\nrm -rf /")
