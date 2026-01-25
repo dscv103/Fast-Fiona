@@ -13,6 +13,9 @@ from threading import Lock
 from typing import Any
 
 import attr
+from pydantic import ValidationError
+
+from backend.app.planning import Plan
 
 logger = logging.getLogger(__name__)
 
@@ -274,22 +277,34 @@ class SessionStore:
 
     def store_plan(self, session_id: str, plan_id: str, plan_data: dict[str, Any]) -> None:
         """
-        Store a plan in the session.
+        Store a plan in the session with validation.
 
         Args:
             session_id: Session identifier
             plan_id: Plan identifier
-            plan_data: Plan data as dictionary
+            plan_data: Plan data as dictionary (will be validated against Plan schema)
 
         Raises:
-            ValueError: If session does not exist
+            ValueError: If session does not exist or plan_data is invalid
         """
         with self._lock:
             session = self._sessions.get(session_id)
             if not session:
                 raise ValueError(f"Session not found: {session_id}")
 
-            session.plans[plan_id] = plan_data
+            # Validate plan data before storage
+            try:
+                validated_plan = Plan.model_validate(plan_data)
+            except ValidationError as e:
+                raise ValueError(f"Invalid plan data: {e}") from e
+
+            # Ensure plan_id consistency
+            if validated_plan.plan_id != plan_id:
+                raise ValueError(
+                    f"plan_id mismatch: parameter '{plan_id}' != data '{validated_plan.plan_id}'"
+                )
+
+            session.plans[plan_id] = validated_plan
             session.last_activity = datetime.now()
             logger.info(f"Stored plan {plan_id} in session {session_id}")
 
@@ -313,19 +328,25 @@ class SessionStore:
             plan = session.plans.get(plan_id)
             if plan:
                 session.last_activity = datetime.now()
+                # Return as dictionary for API compatibility
+                if isinstance(plan, Plan):
+                    return plan.model_dump()
             return plan
 
     def update_plan(self, session_id: str, plan_id: str, plan_data: dict[str, Any]) -> bool:
         """
-        Update a plan in the session.
+        Update a plan in the session with validation.
 
         Args:
             session_id: Session identifier
             plan_id: Plan identifier
-            plan_data: Updated plan data
+            plan_data: Updated plan data (will be validated against Plan schema)
 
         Returns:
             True if plan was found and updated, False otherwise
+
+        Raises:
+            ValueError: If plan_data is invalid
         """
         with self._lock:
             session = self._sessions.get(session_id)
@@ -337,7 +358,19 @@ class SessionStore:
                 logger.debug(f"Plan not found: {plan_id}")
                 return False
 
-            session.plans[plan_id] = plan_data
+            # Validate plan data before storage
+            try:
+                validated_plan = Plan.model_validate(plan_data)
+            except ValidationError as e:
+                raise ValueError(f"Invalid plan data: {e}") from e
+
+            # Ensure plan_id consistency
+            if validated_plan.plan_id != plan_id:
+                raise ValueError(
+                    f"plan_id mismatch: parameter '{plan_id}' != data '{validated_plan.plan_id}'"
+                )
+
+            session.plans[plan_id] = validated_plan
             session.last_activity = datetime.now()
             logger.debug(f"Updated plan {plan_id} in session {session_id}")
             return True
@@ -438,7 +471,11 @@ class SessionStore:
             if not session or not session.active_plan_id:
                 return None
 
-            return session.plans.get(session.active_plan_id)
+            plan = session.plans.get(session.active_plan_id)
+            # Return as dictionary for API compatibility
+            if isinstance(plan, Plan):
+                return plan.model_dump()
+            return plan
 
 
 # Global singleton instance
