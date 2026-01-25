@@ -17,27 +17,27 @@ fake = Faker()
 
 
 @pytest.fixture
-def tmp_workspace(tmp_path: Path) -> Path:
-    """Create a temporary workspace directory."""
-    # Create minimal workspace structure
+def agent_tmp_workspace(tmp_path: Path) -> Path:
+    """Create a temporary workspace directory for ToolExecutor tests."""
+    # Create minimal workspace structure (simpler than conftest.py version)
     (tmp_path / "README.md").write_text("# Test Project\n")
     return tmp_path
 
 
 @pytest.fixture
-def coding_deps(tmp_workspace: Path) -> CodingDependencies:
-    """Create CodingDependencies for testing."""
+def agent_coding_deps(agent_tmp_workspace: Path) -> CodingDependencies:
+    """Create CodingDependencies for ToolExecutor tests."""
     return CodingDependencies(
-        workspace_root=tmp_workspace,
+        workspace_root=agent_tmp_workspace,
         session_id=fake.uuid4(),
     )
 
 
 @pytest.fixture
-def executor(coding_deps: CodingDependencies) -> ToolExecutor:
+def executor(agent_coding_deps: CodingDependencies) -> ToolExecutor:
     """Create ToolExecutor for testing."""
     return ToolExecutor(
-        deps=coding_deps,
+        deps=agent_coding_deps,
         session_id=fake.uuid4(),
     )
 
@@ -151,6 +151,19 @@ class TestExecuteShellResult:
         assert exc_info.value.tool_name == "execute_shell"
         assert "command" in exc_info.value.arguments
         assert exc_info.value.arguments["command"] == "rm file"
+
+    @pytest.mark.anyio
+    async def test_execute_shell_value_error_propagates(self, executor: ToolExecutor) -> None:
+        """Test ValueError correctly propagates and is not converted to Result."""
+        with patch(
+            "backend.app.agent.shell.execute_shell",
+            new_callable=AsyncMock,
+            side_effect=ValueError("Command not allowed: malicious_cmd"),
+        ):
+            with pytest.raises(ValueError) as exc_info:
+                await executor.execute_shell("malicious_cmd")
+
+        assert "Command not allowed" in str(exc_info.value)
 
     @pytest.mark.anyio
     async def test_execute_shell_result_pattern_matching(self, executor: ToolExecutor) -> None:
