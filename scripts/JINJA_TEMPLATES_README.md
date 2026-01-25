@@ -169,17 +169,17 @@ jobs:
 
 ### Pre-commit Hook
 
-Create `.git/hooks/pre-commit`:
+Install `pre-commit` and use the repository hooks:
 
 ```bash
-#!/bin/bash
-# Regenerate docs before commit if data changed
+pip install -r requirements-dev.txt
+pre-commit install
+```
 
-if git diff --cached --name-only | grep -q "^data/.*\.yaml$"; then
-    echo "📝 Regenerating documentation..."
-    python generate_docs.py
-    git add docs/
-fi
+Run hooks across all files when needed:
+
+```bash
+pre-commit run --all-files
 ```
 
 ## 🤖 AI Enhancement (Optional)
