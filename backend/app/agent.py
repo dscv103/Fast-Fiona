@@ -22,7 +22,9 @@ from typing import Any
 import attr
 
 from backend.app.deps import CodingDependencies
+from backend.app.schemas import Failure, Result, Success
 from backend.app.tools import fs, git, shell
+from backend.app.tools.shell import ShellResult
 
 logger = logging.getLogger(__name__)
 
@@ -272,13 +274,33 @@ class ToolExecutor:
 
     # Shell operations
 
+    def _format_shell_output(self, result: ShellResult) -> str:
+        """
+        Format shell command output into a readable string.
+
+        Args:
+            result: ShellResult containing stdout, stderr, and exit code
+
+        Returns:
+            Formatted string with labeled sections for stdout, stderr, and exit code
+        """
+        output_lines = []
+        if result.stdout:
+            output_lines.append("STDOUT:")
+            output_lines.append(result.stdout)
+        if result.stderr:
+            output_lines.append("STDERR:")
+            output_lines.append(result.stderr)
+        output_lines.append(f"EXIT CODE: {result.exit_code}")
+        return "\n".join(output_lines)
+
     async def execute_shell(
         self,
         command: str,
         timeout_sec: int = 900,
         cwd: str = ".",
         allow_network: bool = False,
-    ) -> str:
+    ) -> Result[str, str]:
         """
         Execute a shell command in the workspace.
 
@@ -289,7 +311,9 @@ class ToolExecutor:
             allow_network: Whether to allow network access (default: False)
 
         Returns:
-            Formatted command output with stdout, stderr, and exit code
+            Result[str, str]: Success with formatted output or Failure with error message.
+            - Success: Contains formatted stdout, stderr, and exit code
+            - Failure: Contains timeout message with stderr
 
         Raises:
             ValueError: If command is not allowed or path is outside workspace
@@ -303,9 +327,17 @@ class ToolExecutor:
                 command: str,
                 timeout_sec: int = 900,
                 cwd: str = ".",
-            ) -> str:
+            ) -> Result[str, str]:
                 executor = ToolExecutor(deps=ctx.deps, session_id=ctx.deps.session_id)
                 return await executor.execute_shell(command, timeout_sec, cwd)
+
+        Example pattern matching:
+            result = await executor.execute_shell("ls -la")
+            match result:
+                case Success(value=output):
+                    print(f"Output: {output}")
+                case Failure(error=err):
+                    print(f"Failed: {err}")
         """
         logger.info(
             f"[{self.session_id}] Executing command in {cwd}: {command} "
@@ -315,20 +347,13 @@ class ToolExecutor:
         try:
             result = await shell.execute_shell(self.deps, command, timeout_sec, cwd, allow_network)
 
-            # Format output
+            # Return Failure for timeout
             if result.timed_out:
-                return f"TIMEOUT: {result.stderr}"
+                return Failure(error=f"TIMEOUT: {result.stderr}")
 
-            output_lines = []
-            if result.stdout:
-                output_lines.append("STDOUT:")
-                output_lines.append(result.stdout)
-            if result.stderr:
-                output_lines.append("STDERR:")
-                output_lines.append(result.stderr)
-            output_lines.append(f"EXIT CODE: {result.exit_code}")
-
-            return "\n".join(output_lines)
+            # Format and return Success
+            output = self._format_shell_output(result)
+            return Success(value=output)
 
         except PermissionError as e:
             # Convert PermissionError to ApprovalRequired for HITL flow

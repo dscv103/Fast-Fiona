@@ -10,9 +10,11 @@ from backend.app.schemas import (
     AgentRunDeferred,
     AgentRunFinal,
     AgentRunRequest,
+    Failure,
     FileDiff,
     FsWriteArgs,
     ShellRunArgs,
+    Success,
 )
 
 fake = Faker()
@@ -235,3 +237,151 @@ def test_all_schemas_have_repr() -> None:
     for schema in schemas:
         assert isinstance(repr(schema), str)
         assert len(repr(schema)) > 0
+
+
+# Result type pattern tests
+# -----------------------------------------------------------------------------
+
+
+def test_success_creation() -> None:
+    """Test creating a Success result."""
+    value = fake.text()
+    result = Success(value=value)
+
+    assert result.value == value
+    assert result.is_success() is True
+    assert result.is_failure() is False
+
+
+def test_failure_creation() -> None:
+    """Test creating a Failure result."""
+    error = fake.sentence()
+    result = Failure(error=error)
+
+    assert result.error == error
+    assert result.is_success() is False
+    assert result.is_failure() is True
+
+
+def test_success_with_different_types() -> None:
+    """Test Success with various value types."""
+    # String value
+    str_result = Success(value="output text")
+    assert str_result.value == "output text"
+
+    # Dict value
+    dict_value = {"key": fake.word(), "count": fake.random_int(1, 100)}
+    dict_result = Success(value=dict_value)
+    assert dict_result.value == dict_value
+
+    # List value
+    list_value = [fake.word() for _ in range(3)]
+    list_result = Success(value=list_value)
+    assert list_result.value == list_value
+
+
+def test_failure_with_different_types() -> None:
+    """Test Failure with various error types."""
+    # String error
+    str_result = Failure(error="Command failed")
+    assert str_result.error == "Command failed"
+
+    # Dict error
+    dict_error = {"code": 1, "message": fake.sentence()}
+    dict_result = Failure(error=dict_error)
+    assert dict_result.error == dict_error
+
+
+def test_success_is_immutable() -> None:
+    """Test that Success is immutable (frozen)."""
+    result = Success(value="test")
+
+    with pytest.raises(AttributeError):
+        result.value = "new value"  # type: ignore[misc]
+
+
+def test_failure_is_immutable() -> None:
+    """Test that Failure is immutable (frozen)."""
+    result = Failure(error="test error")
+
+    with pytest.raises(AttributeError):
+        result.error = "new error"  # type: ignore[misc]
+
+
+def test_success_repr() -> None:
+    """Test Success has a string representation."""
+    result = Success(value="test output")
+    repr_str = repr(result)
+
+    assert isinstance(repr_str, str)
+    assert "Success" in repr_str
+    assert "test output" in repr_str
+
+
+def test_failure_repr() -> None:
+    """Test Failure has a string representation."""
+    result = Failure(error="test error")
+    repr_str = repr(result)
+
+    assert isinstance(repr_str, str)
+    assert "Failure" in repr_str
+    assert "test error" in repr_str
+
+
+def test_success_equality() -> None:
+    """Test Success equality comparison."""
+    result1 = Success(value="same")
+    result2 = Success(value="same")
+    result3 = Success(value="different")
+
+    assert result1 == result2
+    assert result1 != result3
+
+
+def test_failure_equality() -> None:
+    """Test Failure equality comparison."""
+    result1 = Failure(error="same error")
+    result2 = Failure(error="same error")
+    result3 = Failure(error="different error")
+
+    assert result1 == result2
+    assert result1 != result3
+
+
+def test_success_and_failure_are_distinct() -> None:
+    """Test that Success and Failure with same content are not equal."""
+    success = Success(value="test")
+    failure = Failure(error="test")
+
+    assert success != failure
+
+
+def test_result_pattern_matching() -> None:
+    """Test Result types work with pattern matching."""
+    success_result: Success[str] | Failure[str] = Success(value="output")
+    failure_result: Success[str] | Failure[str] = Failure(error="error")
+
+    # Test success pattern matching
+    match success_result:
+        case Success(value=v):
+            assert v == "output"
+        case Failure():
+            pytest.fail("Should have matched Success")
+
+    # Test failure pattern matching
+    match failure_result:
+        case Success():
+            pytest.fail("Should have matched Failure")
+        case Failure(error=e):
+            assert e == "error"
+
+
+def test_result_isinstance_checks() -> None:
+    """Test isinstance checks for Result types."""
+    success = Success(value="test")
+    failure = Failure(error="error")
+
+    assert isinstance(success, Success)
+    assert not isinstance(success, Failure)
+    assert isinstance(failure, Failure)
+    assert not isinstance(failure, Success)
