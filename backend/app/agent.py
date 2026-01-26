@@ -12,6 +12,35 @@ Future integration with pydantic-ai:
     async def read_file(ctx: RunContext[CodingDependencies], file_path: str) -> str:
         executor = ToolExecutor(deps=ctx.deps, session_id=ctx.deps.session_id)
         return await executor.read_file(file_path)
+
+Logging Guidelines:
+    All log messages use structured logging with the `extra` dict for machine-readable
+    fields. This enables log correlation and searchability across tool executions.
+
+    Standard fields:
+    - session_id: ALWAYS include when available (enables session correlation)
+    - tool_name: Name of tool being executed (read_file, git_status, etc.)
+    - filepath: For file operations
+    - command: For shell operations (sanitize secrets!)
+    - cwd: For git/shell operations with working directory
+    - operation: For high-level operations (create_session, store_plan, etc.)
+    - reason: For warnings/errors (why was something blocked/failed)
+
+    Log levels:
+    - DEBUG: Detailed execution flow, cache hits/misses
+    - INFO: User-initiated actions, tool executions, significant state changes
+    - WARNING: Recoverable errors, validation failures, blocked commands
+    - ERROR: Unrecoverable errors, exceptions
+
+    Example:
+        logger.info(
+            "Reading file",
+            extra={
+                "session_id": self.session_id,
+                "tool_name": "read_file",
+                "filepath": file_path,
+            },
+        )
 """
 
 from __future__ import annotations
@@ -23,7 +52,7 @@ import attr
 from backend.app.deps import CodingDependencies
 from backend.app.schemas import Failure, JsonDict, JsonList, Result, Success
 from backend.app.tools import fs, git, shell
-from backend.app.tools.shell import ShellResult
+from backend.app.tools.shell import ShellResult, sanitize_command_for_logging
 
 logger = logging.getLogger(__name__)
 
@@ -140,7 +169,14 @@ class ToolExecutor:
                 executor = ToolExecutor(deps=ctx.deps, session_id=ctx.deps.session_id)
                 return await executor.read_file(file_path)
         """
-        logger.info(f"[{self.session_id}] Reading file: {file_path}")
+        logger.info(
+            "Reading file",
+            extra={
+                "session_id": self.session_id,
+                "tool_name": "read_file",
+                "filepath": file_path,
+            },
+        )
         return await fs.read_file(self.deps, file_path)
 
     async def write_file(self, file_path: str, content: str, reason: str) -> str:
@@ -170,7 +206,15 @@ class ToolExecutor:
                 executor = ToolExecutor(deps=ctx.deps, session_id=ctx.deps.session_id)
                 return await executor.write_file(file_path, content, reason)
         """
-        logger.info(f"[{self.session_id}] Writing file: {file_path} - {reason}")
+        logger.info(
+            "Writing file",
+            extra={
+                "session_id": self.session_id,
+                "tool_name": "write_file",
+                "filepath": file_path,
+                "reason": reason,
+            },
+        )
         return await fs.write_file(self.deps, file_path, content, reason)
 
     async def list_files(self, directory: str = ".") -> list[str]:
@@ -196,7 +240,14 @@ class ToolExecutor:
                 executor = ToolExecutor(deps=ctx.deps, session_id=ctx.deps.session_id)
                 return await executor.list_files(directory)
         """
-        logger.info(f"[{self.session_id}] Listing files in: {directory}")
+        logger.info(
+            "Listing files",
+            extra={
+                "session_id": self.session_id,
+                "tool_name": "list_files",
+                "directory": directory,
+            },
+        )
         return await fs.list_files(self.deps, directory)
 
     async def apply_patch(self, file_path: str, patch: str, reason: str) -> str:
@@ -227,7 +278,15 @@ class ToolExecutor:
                 executor = ToolExecutor(deps=ctx.deps, session_id=ctx.deps.session_id)
                 return await executor.apply_patch(file_path, patch, reason)
         """
-        logger.info(f"[{self.session_id}] Applying patch to: {file_path} - {reason}")
+        logger.info(
+            "Applying patch",
+            extra={
+                "session_id": self.session_id,
+                "tool_name": "apply_patch",
+                "filepath": file_path,
+                "reason": reason,
+            },
+        )
         return await fs.apply_patch(self.deps, file_path, patch, reason)
 
     async def search_files(
@@ -266,8 +325,15 @@ class ToolExecutor:
                 return await executor.search_files(pattern, directory, file_glob, max_matches)
         """
         logger.info(
-            f"[{self.session_id}] Searching files in {directory} "
-            f"for pattern: {pattern} (glob: {file_glob})"
+            "Searching files",
+            extra={
+                "session_id": self.session_id,
+                "tool_name": "search_files",
+                "directory": directory,
+                "pattern": pattern,
+                "file_glob": file_glob,
+                "max_matches": max_matches,
+            },
         )
         return await fs.search_files(self.deps, pattern, directory, file_glob, max_matches)
 
@@ -339,8 +405,15 @@ class ToolExecutor:
                     print(f"Failed: {err}")
         """
         logger.info(
-            f"[{self.session_id}] Executing command in {cwd}: {command} "
-            f"(timeout: {timeout_sec}s, network: {allow_network})"
+            "Executing shell command",
+            extra={
+                "session_id": self.session_id,
+                "tool_name": "execute_shell",
+                "command": sanitize_command_for_logging(command),
+                "cwd": cwd,
+                "timeout_sec": timeout_sec,
+                "allow_network": allow_network,
+            },
         )
 
         try:
@@ -393,7 +466,14 @@ class ToolExecutor:
                 executor = ToolExecutor(deps=ctx.deps, session_id=ctx.deps.session_id)
                 return await executor.git_status(cwd)
         """
-        logger.info(f"[{self.session_id}] Getting git status in: {cwd}")
+        logger.info(
+            "Getting git status",
+            extra={
+                "session_id": self.session_id,
+                "tool_name": "git_status",
+                "cwd": cwd,
+            },
+        )
         status = await git.git_status(self.deps, cwd)
 
         # Convert attrs object to dict for serialization
@@ -443,7 +523,14 @@ class ToolExecutor:
                 return await executor.git_diff(cwd, ref1, ref2, file_path)
         """
         logger.info(
-            f"[{self.session_id}] Getting git diff in: {cwd} "
-            f"(ref1: {ref1}, ref2: {ref2}, file: {file_path})"
+            "Getting git diff",
+            extra={
+                "session_id": self.session_id,
+                "tool_name": "git_diff",
+                "cwd": cwd,
+                "ref1": ref1,
+                "ref2": ref2,
+                "filepath": file_path,
+            },
         )
         return await git.git_diff(self.deps, cwd, ref1, ref2, file_path)

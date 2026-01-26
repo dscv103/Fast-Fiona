@@ -175,7 +175,14 @@ def _parse_porcelain_status(output: str) -> tuple[list[str], list[str], list[str
 
         # Validate minimum line length (XY + space + at least 1 char filename)
         if len(line) < 4:
-            logger.warning(f"Skipping malformed status line {line_num}: {line!r} (too short)")
+            logger.warning(
+                "Skipping malformed git status line",
+                extra={
+                    "line_num": line_num,
+                    "line": line,
+                    "reason": "too_short",
+                },
+            )
             continue
 
         # Validate format: position 2 must be a space
@@ -197,9 +204,12 @@ def _parse_porcelain_status(output: str) -> tuple[list[str], list[str], list[str
                 filepath = filepath.split(" -> ", 1)[1]
             else:
                 logger.warning(
-                    "Rename/copy status at line %d missing ' -> ' separator: %r",
-                    line_num,
-                    line,
+                    "Rename/copy status missing separator",
+                    extra={
+                        "line_num": line_num,
+                        "line": line,
+                        "reason": "missing_arrow_separator",
+                    },
                 )
 
         # Classify by status
@@ -246,19 +256,42 @@ async def git_status(
     try:
         safe_cwd = deps.resolve_safe_path(cwd)
         if not safe_cwd.is_dir():
-            logger.error(f"Working directory is not a directory: {cwd}")
+            logger.error(
+                "Working directory is not a directory",
+                extra={
+                    "session_id": deps.session_id,
+                    "tool_name": "git_status",
+                    "cwd": cwd,
+                    "reason": "not_a_directory",
+                },
+            )
             return GitStatus(
                 is_repository=False,
                 error=f"Working directory is not a directory: {cwd}",
             )
     except ValueError as e:
-        logger.error(f"Invalid working directory: {e}")
+        logger.error(
+            "Invalid working directory",
+            extra={
+                "session_id": deps.session_id,
+                "tool_name": "git_status",
+                "cwd": cwd,
+                "error": str(e),
+            },
+        )
         return GitStatus(
             is_repository=False,
             error=str(e),
         )
 
-    logger.info(f"Getting git status in {cwd}")
+    logger.info(
+        "Getting git status",
+        extra={
+            "session_id": deps.session_id,
+            "tool_name": "git_status",
+            "cwd": cwd,
+        },
+    )
 
     try:
         process = await anyio.run_process(
@@ -269,7 +302,15 @@ async def git_status(
 
         if process.returncode != 0:
             stderr = process.stderr.decode("utf-8", errors="replace")
-            logger.warning(f"Git status failed: {stderr}")
+            logger.warning(
+                "Git status failed",
+                extra={
+                    "session_id": deps.session_id,
+                    "tool_name": "git_status",
+                    "cwd": cwd,
+                    "stderr": stderr,
+                },
+            )
 
             # Check if it's because we're not in a git repository
             if "not a git repository" in stderr.lower():
@@ -287,7 +328,15 @@ async def git_status(
         staged, changed, untracked = _parse_porcelain_status(stdout)
 
         logger.info(
-            f"Git status: {len(staged)} staged, {len(changed)} changed, {len(untracked)} untracked"
+            "Git status retrieved",
+            extra={
+                "session_id": deps.session_id,
+                "tool_name": "git_status",
+                "cwd": cwd,
+                "staged_count": len(staged),
+                "changed_count": len(changed),
+                "untracked_count": len(untracked),
+            },
         )
 
         return GitStatus(
@@ -298,7 +347,14 @@ async def git_status(
         )
 
     except Exception as e:
-        logger.exception("Error executing git status")
+        logger.exception(
+            "Error executing git status",
+            extra={
+                "session_id": deps.session_id,
+                "tool_name": "git_status",
+                "cwd": cwd,
+            },
+        )
         return GitStatus(
             is_repository=False,
             error=f"Execution error: {str(e)}",
@@ -335,7 +391,14 @@ async def git_diff(
     safe_cwd = deps.resolve_safe_path(cwd)
     if not safe_cwd.is_dir():
         error_msg = f"Working directory is not a directory: {cwd}"
-        logger.error(error_msg)
+        logger.error(
+            "Working directory is not a directory",
+            extra={
+                "session_id": deps.session_id,
+                "tool_name": "git_diff",
+                "cwd": cwd,
+            },
+        )
         return f"Error: {error_msg}"
 
     # Build git diff command
@@ -357,7 +420,18 @@ async def git_diff(
         cmd.append("--")
         cmd.append(file_path)
 
-    logger.info(f"Getting git diff in {cwd}: {' '.join(cmd)}")
+    logger.info(
+        "Getting git diff",
+        extra={
+            "session_id": deps.session_id,
+            "tool_name": "git_diff",
+            "cwd": cwd,
+            "command": " ".join(cmd),
+            "ref1": ref1,
+            "ref2": ref2,
+            "filepath": file_path,
+        },
+    )
 
     try:
         # If no refs specified, get both staged and unstaged changes
@@ -391,14 +465,37 @@ async def git_diff(
             if staged_process.returncode != 0:
                 stderr = staged_process.stderr.decode("utf-8", errors="replace")
                 if "not a git repository" in stderr.lower():
-                    logger.warning(f"Not a git repository: {cwd}")
+                    logger.warning(
+                        "Not a git repository",
+                        extra={
+                            "session_id": deps.session_id,
+                            "tool_name": "git_diff",
+                            "cwd": cwd,
+                        },
+                    )
                     return "Error: Not a git repository"
-                logger.error(f"Git diff --cached failed: {stderr}")
+                logger.error(
+                    "Git diff --cached failed",
+                    extra={
+                        "session_id": deps.session_id,
+                        "tool_name": "git_diff",
+                        "cwd": cwd,
+                        "stderr": stderr,
+                    },
+                )
                 return f"Error: {stderr}"
 
             if unstaged_process.returncode != 0:
                 stderr = unstaged_process.stderr.decode("utf-8", errors="replace")
-                logger.error(f"Git diff failed: {stderr}")
+                logger.error(
+                    "Git diff failed",
+                    extra={
+                        "session_id": deps.session_id,
+                        "tool_name": "git_diff",
+                        "cwd": cwd,
+                        "stderr": stderr,
+                    },
+                )
                 return f"Error: {stderr}"
 
             # Combine results
@@ -427,9 +524,24 @@ async def git_diff(
         if process.returncode != 0:
             stderr = process.stderr.decode("utf-8", errors="replace")
             if "not a git repository" in stderr.lower():
-                logger.warning(f"Not a git repository: {cwd}")
+                logger.warning(
+                    "Not a git repository",
+                    extra={
+                        "session_id": deps.session_id,
+                        "tool_name": "git_diff",
+                        "cwd": cwd,
+                    },
+                )
                 return "Error: Not a git repository"
-            logger.error(f"Git diff failed: {stderr}")
+            logger.error(
+                "Git diff failed",
+                extra={
+                    "session_id": deps.session_id,
+                    "tool_name": "git_diff",
+                    "cwd": cwd,
+                    "stderr": stderr,
+                },
+            )
             return f"Error: {stderr}"
 
         stdout = process.stdout.decode("utf-8", errors="replace")
@@ -437,12 +549,35 @@ async def git_diff(
         if not stdout.strip():
             return "No changes to show"
 
-        logger.info(f"Git diff returned {len(stdout)} bytes")
+        logger.info(
+            "Git diff returned",
+            extra={
+                "session_id": deps.session_id,
+                "tool_name": "git_diff",
+                "cwd": cwd,
+                "output_bytes": len(stdout),
+            },
+        )
         return stdout
 
     except ValueError as e:
-        logger.error(f"Path validation error: {e}")
+        logger.error(
+            "Path validation error",
+            extra={
+                "session_id": deps.session_id,
+                "tool_name": "git_diff",
+                "cwd": cwd,
+                "error": str(e),
+            },
+        )
         return f"Error: {str(e)}"
     except Exception as e:
-        logger.exception("Error executing git diff")
+        logger.exception(
+            "Error executing git diff",
+            extra={
+                "session_id": deps.session_id,
+                "tool_name": "git_diff",
+                "cwd": cwd,
+            },
+        )
         return f"Error: Execution error: {str(e)}"

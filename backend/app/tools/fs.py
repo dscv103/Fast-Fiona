@@ -150,13 +150,29 @@ async def read_file(deps: CodingDependencies, file_path: str) -> str:
 
         # Read file asynchronously
         content = await anyio.Path(safe_path).read_text(encoding="utf-8")
-        logger.info(f"Read file: {file_path} ({file_size} bytes)")
+        logger.info(
+            "Read file",
+            extra={
+                "session_id": deps.session_id,
+                "tool_name": "read_file",
+                "filepath": file_path,
+                "file_size_bytes": file_size,
+            },
+        )
         return content
 
     except UnicodeDecodeError as e:
         raise OSError(f"Cannot decode file as UTF-8: {file_path}") from e
     except Exception as e:
-        logger.error(f"Error reading file {file_path}: {e}")
+        logger.error(
+            "Error reading file",
+            extra={
+                "session_id": deps.session_id,
+                "tool_name": "read_file",
+                "filepath": file_path,
+                "error": str(e),
+            },
+        )
         raise
 
 
@@ -196,11 +212,28 @@ async def write_file(deps: CodingDependencies, file_path: str, content: str, rea
         # Offload blocking lock acquisition and write to a worker thread
         await anyio.to_thread.run_sync(_write_with_lock)
 
-        logger.info(f"Wrote file: {file_path} ({len(content)} chars) - Reason: {reason}")
+        logger.info(
+            "Wrote file",
+            extra={
+                "session_id": deps.session_id,
+                "tool_name": "write_file",
+                "filepath": file_path,
+                "content_length": len(content),
+                "reason": reason,
+            },
+        )
         return f"Successfully wrote {len(content)} characters to {file_path}"
 
     except Exception as e:
-        logger.error(f"Error writing file {file_path}: {e}")
+        logger.error(
+            "Error writing file",
+            extra={
+                "session_id": deps.session_id,
+                "tool_name": "write_file",
+                "filepath": file_path,
+                "error": str(e),
+            },
+        )
         raise
 
 
@@ -238,11 +271,27 @@ async def list_files(deps: CodingDependencies, directory: str = ".") -> list[str
             relative = item.relative_to(deps.workspace_root)
             results.append(str(relative))
 
-        logger.info(f"Listed directory: {directory} ({len(results)} items)")
+        logger.info(
+            "Listed directory",
+            extra={
+                "session_id": deps.session_id,
+                "tool_name": "list_files",
+                "directory": directory,
+                "item_count": len(results),
+            },
+        )
         return sorted(results)
 
     except Exception as e:
-        logger.error(f"Error listing directory {directory}: {e}")
+        logger.error(
+            "Error listing directory",
+            extra={
+                "session_id": deps.session_id,
+                "tool_name": "list_files",
+                "directory": directory,
+                "error": str(e),
+            },
+        )
         raise
 
 
@@ -312,7 +361,6 @@ async def apply_patch(deps: CodingDependencies, file_path: str, patch: str, reas
 
                     # Atomically rename temp file to target
                     Path(temp_path).replace(safe_path)
-                    logger.info(f"Applied patch to {file_path} - Reason: {reason}")
                 except Exception:
                     # Clean up temp file on error
                     Path(temp_path).unlink(missing_ok=True)
@@ -321,10 +369,29 @@ async def apply_patch(deps: CodingDependencies, file_path: str, patch: str, reas
         # Offload blocking operations to worker thread
         await anyio.to_thread.run_sync(_write_with_lock)
 
+        logger.info(
+            "Applied patch",
+            extra={
+                "session_id": deps.session_id,
+                "tool_name": "apply_patch",
+                "filepath": file_path,
+                "patched_content_length": len(patched_content),
+                "reason": reason,
+            },
+        )
+
         return f"Successfully applied patch to {file_path} ({len(patched_content)} chars)"
 
     except Exception as e:
-        logger.error(f"Error applying patch to {file_path}: {e}")
+        logger.error(
+            "Error applying patch",
+            extra={
+                "session_id": deps.session_id,
+                "tool_name": "apply_patch",
+                "filepath": file_path,
+                "error": str(e),
+            },
+        )
         raise
 
 
@@ -517,9 +584,16 @@ async def search_files(
                 # Early termination when max reached
                 if len(matches) >= max_matches:
                     logger.info(
-                        f"Searched directory: {directory} with pattern '{pattern}' "
-                        f"({len(matches)} matches, {files_processed} files processed, "
-                        "stopped early at max_matches)"
+                        "Searched files (stopped early at max_matches)",
+                        extra={
+                            "session_id": deps.session_id,
+                            "tool_name": "search_files",
+                            "directory": directory,
+                            "pattern": pattern,
+                            "match_count": len(matches),
+                            "files_processed": files_processed,
+                            "early_termination": True,
+                        },
                     )
                     return matches
 
@@ -529,7 +603,15 @@ async def search_files(
                     # Skip if file is too large
                     file_size = file_path.stat().st_size
                     if file_size > deps.max_file_size_bytes:
-                        logger.debug(f"Skipping large file: {file_path}")
+                        logger.debug(
+                            "Skipping large file",
+                            extra={
+                                "session_id": deps.session_id,
+                                "tool_name": "search_files",
+                                "filepath": str(file_path),
+                                "reason": "file_too_large",
+                            },
+                        )
                         continue
 
                     # Read file content with retry for transient failures
@@ -539,9 +621,16 @@ async def search_files(
                     for line_num, line in enumerate(content.splitlines(), start=1):
                         if len(matches) >= max_matches:
                             logger.info(
-                                f"Searched directory: {directory} with pattern '{pattern}' "
-                                f"({len(matches)} matches, {files_processed} files processed, "
-                                "stopped early at max_matches)"
+                                "Searched files (stopped early at max_matches)",
+                                extra={
+                                    "session_id": deps.session_id,
+                                    "tool_name": "search_files",
+                                    "directory": directory,
+                                    "pattern": pattern,
+                                    "match_count": len(matches),
+                                    "files_processed": files_processed,
+                                    "early_termination": True,
+                                },
                             )
                             return matches
 
@@ -557,15 +646,39 @@ async def search_files(
 
                 except (UnicodeDecodeError, OSError) as e:
                     # Skip files that can't be read as text
-                    logger.debug(f"Skipping file {file_path}: {e}")
+                    logger.debug(
+                        "Skipping file",
+                        extra={
+                            "session_id": deps.session_id,
+                            "tool_name": "search_files",
+                            "filepath": str(file_path),
+                            "reason": "read_error",
+                            "error": str(e),
+                        },
+                    )
                     continue
 
         logger.info(
-            f"Searched directory: {directory} with pattern '{pattern}' "
-            f"({len(matches)} matches, {files_processed} files processed)"
+            "Searched files",
+            extra={
+                "session_id": deps.session_id,
+                "tool_name": "search_files",
+                "directory": directory,
+                "pattern": pattern,
+                "match_count": len(matches),
+                "files_processed": files_processed,
+            },
         )
         return matches
 
     except Exception as e:
-        logger.error(f"Error searching files in {directory}: {e}")
+        logger.error(
+            "Error searching files",
+            extra={
+                "session_id": deps.session_id,
+                "tool_name": "search_files",
+                "directory": directory,
+                "error": str(e),
+            },
+        )
         raise

@@ -91,7 +91,13 @@ class SessionStore:
             if session_id in self._sessions:
                 session = self._sessions[session_id]
                 session.last_activity = datetime.now()
-                logger.info(f"Retrieved existing session: {session_id}")
+                logger.info(
+                    "Retrieved existing session",
+                    extra={
+                        "session_id": session_id,
+                        "operation": "get_or_create",
+                    },
+                )
                 return session
 
             # Create new session
@@ -106,7 +112,14 @@ class SessionStore:
                 state="active",
             )
             self._sessions[session_id] = session
-            logger.info(f"Created new session: {session_id} with workspace: {workspace_root}")
+            logger.info(
+                "Session created",
+                extra={
+                    "session_id": session_id,
+                    "operation": "create_session",
+                    "workspace_root": workspace_root,
+                },
+            )
             return session
 
     def get(self, session_id: str) -> Session | None:
@@ -123,9 +136,21 @@ class SessionStore:
             session = self._sessions.get(session_id)
             if session:
                 session.last_activity = datetime.now()
-                logger.debug(f"Retrieved session: {session_id}")
+                logger.debug(
+                    "Retrieved session",
+                    extra={
+                        "session_id": session_id,
+                        "operation": "get_session",
+                    },
+                )
             else:
-                logger.debug(f"Session not found: {session_id}")
+                logger.debug(
+                    "Session not found",
+                    extra={
+                        "session_id": session_id,
+                        "operation": "get_session",
+                    },
+                )
             return session
 
     def update(self, session: Session) -> None:
@@ -137,12 +162,25 @@ class SessionStore:
         """
         with self._lock:
             if session.session_id not in self._sessions:
-                logger.warning(f"Attempted to update non-existent session: {session.session_id}")
+                logger.warning(
+                    "Attempted to update non-existent session",
+                    extra={
+                        "session_id": session.session_id,
+                        "operation": "update_session",
+                    },
+                )
                 return
 
             session.last_activity = datetime.now()
             self._sessions[session.session_id] = session
-            logger.debug(f"Updated session: {session.session_id} (state: {session.state})")
+            logger.debug(
+                "Updated session",
+                extra={
+                    "session_id": session.session_id,
+                    "operation": "update_session",
+                    "state": session.state,
+                },
+            )
 
     def add_pending_approval(self, session_id: str, tool_call_id: str, request: dict) -> None:
         """
@@ -164,7 +202,14 @@ class SessionStore:
             session.pending_approvals[tool_call_id] = request
             session.last_activity = datetime.now()
             session.state = "waiting_approval"
-            logger.info(f"Added pending approval for session {session_id}: {tool_call_id}")
+            logger.info(
+                "Added pending approval",
+                extra={
+                    "session_id": session_id,
+                    "operation": "add_pending_approval",
+                    "tool_call_id": tool_call_id,
+                },
+            )
 
     def resolve_approval(self, session_id: str, tool_call_id: str, result: Any) -> None:
         """
@@ -185,7 +230,12 @@ class SessionStore:
 
             if tool_call_id not in session.pending_approvals:
                 logger.warning(
-                    f"Tool call {tool_call_id} not in pending approvals for session {session_id}"
+                    "Tool call not in pending approvals",
+                    extra={
+                        "session_id": session_id,
+                        "operation": "resolve_approval",
+                        "tool_call_id": tool_call_id,
+                    },
                 )
                 return
 
@@ -197,7 +247,14 @@ class SessionStore:
             if not session.pending_approvals:
                 session.state = "active"
 
-            logger.info(f"Resolved approval for session {session_id}: {tool_call_id}")
+            logger.info(
+                "Resolved approval",
+                extra={
+                    "session_id": session_id,
+                    "operation": "resolve_approval",
+                    "tool_call_id": tool_call_id,
+                },
+            )
 
     def mark_tool_completed(self, session_id: str, tool_call_id: str) -> None:
         """
@@ -217,7 +274,14 @@ class SessionStore:
 
             session.completed_tool_calls.add(tool_call_id)
             session.last_activity = datetime.now()
-            logger.debug(f"Marked tool call as completed in session {session_id}: {tool_call_id}")
+            logger.debug(
+                "Marked tool call as completed",
+                extra={
+                    "session_id": session_id,
+                    "operation": "mark_tool_completed",
+                    "tool_call_id": tool_call_id,
+                },
+            )
 
     def is_tool_completed(self, session_id: str, tool_call_id: str) -> bool:
         """
@@ -233,7 +297,13 @@ class SessionStore:
         with self._lock:
             session = self._sessions.get(session_id)
             if not session:
-                logger.debug(f"Session not found: {session_id}")
+                logger.debug(
+                    "Session not found",
+                    extra={
+                        "session_id": session_id,
+                        "operation": "is_tool_completed",
+                    },
+                )
                 return False
 
             return tool_call_id in session.completed_tool_calls
@@ -248,9 +318,21 @@ class SessionStore:
         with self._lock:
             if session_id in self._sessions:
                 del self._sessions[session_id]
-                logger.info(f"Cleared session: {session_id}")
+                logger.info(
+                    "Session cleared",
+                    extra={
+                        "session_id": session_id,
+                        "operation": "clear_session",
+                    },
+                )
             else:
-                logger.debug(f"Session not found for clearing: {session_id}")
+                logger.debug(
+                    "Session not found for clearing",
+                    extra={
+                        "session_id": session_id,
+                        "operation": "clear_session",
+                    },
+                )
 
     def list_sessions(self) -> list[str]:
         """
@@ -261,7 +343,13 @@ class SessionStore:
         """
         with self._lock:
             session_ids = list(self._sessions.keys())
-            logger.debug(f"Listed {len(session_ids)} active sessions")
+            logger.debug(
+                "Listed active sessions",
+                extra={
+                    "operation": "list_sessions",
+                    "session_count": len(session_ids),
+                },
+            )
             return session_ids
 
     def get_session_count(self) -> int:
@@ -327,7 +415,14 @@ class SessionStore:
 
             session.plans[plan_id] = validated_plan
             session.last_activity = datetime.now()
-            logger.info(f"Stored plan {plan_id} in session {session_id}")
+            logger.info(
+                "Stored plan",
+                extra={
+                    "session_id": session_id,
+                    "operation": "store_plan",
+                    "plan_id": plan_id,
+                },
+            )
 
     def get_plan(self, session_id: str, plan_id: str) -> JsonDict | None:
         """
@@ -343,12 +438,25 @@ class SessionStore:
         with self._lock:
             session = self._sessions.get(session_id)
             if not session:
-                logger.debug(f"Session not found: {session_id}")
+                logger.debug(
+                    "Session not found",
+                    extra={
+                        "session_id": session_id,
+                        "operation": "get_plan",
+                    },
+                )
                 return None
 
             plan = session.plans.get(plan_id)
             if not plan:
-                logger.debug(f"Plan not found: {plan_id} in session {session_id}")
+                logger.debug(
+                    "Plan not found",
+                    extra={
+                        "session_id": session_id,
+                        "operation": "get_plan",
+                        "plan_id": plan_id,
+                    },
+                )
                 return None
 
             session.last_activity = datetime.now()
@@ -361,10 +469,13 @@ class SessionStore:
                 return plan
 
             logger.warning(
-                "Unexpected plan type %s for plan_id %s in session %s; returning None",
-                type(plan),
-                plan_id,
-                session_id,
+                "Unexpected plan type",
+                extra={
+                    "session_id": session_id,
+                    "operation": "get_plan",
+                    "plan_id": plan_id,
+                    "plan_type": str(type(plan)),
+                },
             )
             return None
 
@@ -386,18 +497,38 @@ class SessionStore:
         with self._lock:
             session = self._sessions.get(session_id)
             if not session:
-                logger.debug(f"Session not found: {session_id}")
+                logger.debug(
+                    "Session not found",
+                    extra={
+                        "session_id": session_id,
+                        "operation": "update_plan",
+                    },
+                )
                 return False
 
             if plan_id not in session.plans:
-                logger.debug(f"Plan not found: {plan_id}")
+                logger.debug(
+                    "Plan not found",
+                    extra={
+                        "session_id": session_id,
+                        "operation": "update_plan",
+                        "plan_id": plan_id,
+                    },
+                )
                 return False
 
             validated_plan = self._validate_and_check_plan_id(plan_id, plan_data)
 
             session.plans[plan_id] = validated_plan
             session.last_activity = datetime.now()
-            logger.debug(f"Updated plan {plan_id} in session {session_id}")
+            logger.debug(
+                "Updated plan",
+                extra={
+                    "session_id": session_id,
+                    "operation": "update_plan",
+                    "plan_id": plan_id,
+                },
+            )
             return True
 
     def list_plans(self, session_id: str) -> list[str]:
@@ -447,7 +578,14 @@ class SessionStore:
                 else:
                     session.state = "active"
 
-            logger.info(f"Deleted plan {plan_id} from session {session_id}")
+            logger.info(
+                "Deleted plan",
+                extra={
+                    "session_id": session_id,
+                    "operation": "delete_plan",
+                    "plan_id": plan_id,
+                },
+            )
             return True
 
     def set_active_plan(self, session_id: str, plan_id: str | None) -> bool:
@@ -467,7 +605,14 @@ class SessionStore:
                 return False
 
             if plan_id is not None and plan_id not in session.plans:
-                logger.warning(f"Plan {plan_id} not found in session {session_id}")
+                logger.warning(
+                    "Plan not found in session",
+                    extra={
+                        "session_id": session_id,
+                        "operation": "set_active_plan",
+                        "plan_id": plan_id,
+                    },
+                )
                 return False
 
             session.active_plan_id = plan_id
@@ -478,7 +623,14 @@ class SessionStore:
             else:
                 session.state = "active"
 
-            logger.debug(f"Set active plan to {plan_id} in session {session_id}")
+            logger.debug(
+                "Set active plan",
+                extra={
+                    "session_id": session_id,
+                    "operation": "set_active_plan",
+                    "plan_id": plan_id,
+                },
+            )
             return True
 
     def get_active_plan(self, session_id: str) -> JsonDict | None:
@@ -508,10 +660,13 @@ class SessionStore:
                 return plan
 
             logger.warning(
-                "Unexpected plan type %s for active plan %s in session %s",
-                type(plan),
-                session.active_plan_id,
-                session_id,
+                "Unexpected plan type for active plan",
+                extra={
+                    "session_id": session_id,
+                    "operation": "get_active_plan",
+                    "plan_id": session.active_plan_id,
+                    "plan_type": str(type(plan)),
+                },
             )
             return None
 
@@ -539,7 +694,12 @@ def get_session_store() -> SessionStore:
         # Double-check after acquiring lock
         if _session_store is None:
             _session_store = SessionStore()
-            logger.info("Initialized global SessionStore singleton")
+            logger.info(
+                "Initialized global SessionStore singleton",
+                extra={
+                    "operation": "initialize_session_store",
+                },
+            )
 
         return _session_store
 
@@ -556,4 +716,9 @@ def reset_session_store() -> None:
 
     with _store_lock:
         _session_store = None
-        logger.warning("Reset global SessionStore singleton")
+        logger.warning(
+            "Reset global SessionStore singleton",
+            extra={
+                "operation": "reset_session_store",
+            },
+        )

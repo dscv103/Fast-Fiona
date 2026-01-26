@@ -75,6 +75,55 @@ def _get_safe_env() -> dict[str, str]:
     return {k: v for k, v in os.environ.items() if k in SAFE_ENV_VARS}
 
 
+# Patterns for sanitizing sensitive data in commands before logging
+# These patterns redact common authentication tokens, API keys, and passwords
+_REDACTED = r"\1***REDACTED***"
+_SENSITIVE_PATTERNS = [
+    # Bearer tokens (e.g., "Authorization: Bearer sk-xxx")
+    # Uses [^\s'"]+ to match base64/URL-safe tokens with / and +
+    (re.compile(r"(bearer\s+)[^\s'\"]+", re.IGNORECASE), _REDACTED),
+    # Token headers (e.g., "-H 'X-Token: xxx'")
+    (re.compile(r"(['\"]?[\w-]*token['\"]?\s*[:=]\s*['\"]?)[^\s'\"]+", re.IGNORECASE), _REDACTED),
+    # API key parameters (e.g., "api_key=xxx")
+    (re.compile(r"(['\"]?api[_-]?key['\"]?\s*[:=]\s*['\"]?)[^\s'\"]+", re.IGNORECASE), _REDACTED),
+    # Password parameters (e.g., "password=xxx")
+    (re.compile(r"(['\"]?password['\"]?\s*[:=]\s*['\"]?)[^\s'\"]+", re.IGNORECASE), _REDACTED),
+    # Secret parameters (e.g., "secret=xxx")
+    (re.compile(r"(['\"]?secret['\"]?\s*[:=]\s*['\"]?)[^\s'\"]+", re.IGNORECASE), _REDACTED),
+    # AWS access keys (AKIA for permanent, ASIA for temporary credentials)
+    (re.compile(r"\b(A[KS]IA[0-9A-Z]{16})\b"), "***REDACTED_AWS_KEY***"),
+    # AWS secret access keys (40 character base64-like strings following specific patterns)
+    (re.compile(
+        r"(aws[_-]?secret[_-]?(?:access[_-]?)?key['\"\s]*[:=]['\"\s]*)[A-Za-z0-9/+=]{40}",
+        re.IGNORECASE,
+    ), _REDACTED),
+]
+
+
+def sanitize_command_for_logging(command: str) -> str:
+    """
+    Sanitize a command by redacting sensitive information before logging.
+
+    This function redacts common patterns for:
+    - Bearer tokens (including base64/JWT tokens)
+    - API keys
+    - Passwords
+    - Secrets
+    - AWS access keys (AKIA permanent, ASIA temporary credentials)
+    - AWS secret access keys
+
+    Args:
+        command: The command string to sanitize
+
+    Returns:
+        Sanitized command with sensitive values replaced by ***REDACTED***
+    """
+    sanitized = command
+    for pattern, replacement in _SENSITIVE_PATTERNS:
+        sanitized = pattern.sub(replacement, sanitized)
+    return sanitized
+
+
 def _contains_shell_metacharacters(command: str) -> bool:
     """
     Check if command contains shell metacharacters.
@@ -111,15 +160,35 @@ def is_command_allowed(deps: CodingDependencies, command: str) -> bool:
     Returns:
         True if command is allowed, False otherwise
     """
+    # Sanitize command for logging to prevent leaking secrets
+    sanitized_command = sanitize_command_for_logging(command)
+
     # Block shell metacharacters to prevent command chaining/injection
     if _contains_shell_metacharacters(command):
-        logger.warning(f"Command contains shell metacharacters: {command}")
+        logger.warning(
+            "Command blocked: contains shell metacharacters",
+            extra={
+                "session_id": deps.session_id,
+                "tool_name": "execute_shell",
+                "command": sanitized_command,
+                "reason": "shell_metacharacters",
+            },
+        )
         return False
 
     # Check against denied patterns first
     for pattern in deps.denied_patterns:
         if pattern in command:
-            logger.warning(f"Command denied by pattern '{pattern}': {command}")
+            logger.warning(
+                "Command blocked: denied pattern",
+                extra={
+                    "session_id": deps.session_id,
+                    "tool_name": "execute_shell",
+                    "command": sanitized_command,
+                    "reason": "denied_pattern",
+                    "pattern": pattern,
+                },
+            )
             return False
 
     # Extract the first command (handle pipes, redirects, etc.)
@@ -130,7 +199,15 @@ def is_command_allowed(deps: CodingDependencies, command: str) -> bool:
         base_command = parts[0]
     except ValueError:
         # If command can't be parsed, deny it
-        logger.warning(f"Cannot parse command: {command}")
+        logger.warning(
+            "Command blocked: cannot parse",
+            extra={
+                "session_id": deps.session_id,
+                "tool_name": "execute_shell",
+                "command": sanitized_command,
+                "reason": "parse_error",
+            },
+        )
         return False
 
     # Check if base command is in allowed list
@@ -138,7 +215,16 @@ def is_command_allowed(deps: CodingDependencies, command: str) -> bool:
         if base_command == allowed or base_command.endswith(f"/{allowed}"):
             return True
 
-    logger.warning(f"Command not in allow-list: {base_command}")
+    logger.warning(
+        "Command blocked: not in allow-list",
+        extra={
+            "session_id": deps.session_id,
+            "tool_name": "execute_shell",
+            "command": sanitized_command,
+            "reason": "not_allowed",
+            "base_command": base_command,
+        },
+    )
     return False
 
 
@@ -236,8 +322,19 @@ async def execute_shell(
     if not safe_cwd.is_dir():
         raise ValueError(f"Working directory is not a directory: {cwd}")
 
+    # Sanitize command for logging to prevent leaking secrets
+    sanitized_command = sanitize_command_for_logging(command)
+
     logger.info(
-        f"Executing command in {cwd}: {command} (timeout: {timeout_sec}s, network: {allow_network})"
+        "Executing shell command",
+        extra={
+            "session_id": deps.session_id,
+            "tool_name": "execute_shell",
+            "command": sanitized_command,
+            "cwd": cwd,
+            "timeout_sec": timeout_sec,
+            "allow_network": allow_network,
+        },
     )
 
     # Get restricted environment for security
@@ -260,19 +357,43 @@ async def execute_shell(
         stderr = process.stderr.decode("utf-8", errors="replace")
 
     except TimeoutError:
-        logger.warning(f"Command timed out after {timeout_sec}s: {command}")
+        logger.warning(
+            "Command timed out",
+            extra={
+                "session_id": deps.session_id,
+                "tool_name": "execute_shell",
+                "command": sanitized_command,
+                "timeout_sec": timeout_sec,
+            },
+        )
         timed_out = True
         exit_code = -1
         stdout = ""
         stderr = f"Command timed out after {timeout_sec} seconds"
 
     except Exception as e:
-        logger.error(f"Error executing command: {e}")
+        logger.error(
+            "Error executing command",
+            extra={
+                "session_id": deps.session_id,
+                "tool_name": "execute_shell",
+                "command": sanitized_command,
+                "error": str(e),
+            },
+        )
         exit_code = -1
         stdout = ""
         stderr = f"Execution error: {str(e)}"
 
-    logger.info(f"Command completed with exit code {exit_code}")
+    logger.info(
+        "Command completed",
+        extra={
+            "session_id": deps.session_id,
+            "tool_name": "execute_shell",
+            "command": sanitized_command,
+            "exit_code": exit_code,
+        },
+    )
 
     return ShellResult(
         exit_code=exit_code,
