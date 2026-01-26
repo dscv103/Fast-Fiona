@@ -4,29 +4,13 @@ from __future__ import annotations
 
 import asyncio
 
-import attr
 import pytest
 from faker import Faker
 
-from backend.app.planning import Plan, PlanStatus
+from backend.app.planning import Plan, PlanStatus, plan_to_dict
 from backend.app.session import SessionStore, get_session_store, reset_session_store
 
 fake = Faker()
-
-
-def plan_to_dict(plan: Plan) -> dict:
-    """Convert Plan object to dictionary for storage."""
-    from datetime import datetime
-    from enum import Enum
-    
-    def convert_value(inst, field, value):
-        if isinstance(value, Enum):
-            return value.value
-        elif isinstance(value, datetime):
-            return value.isoformat()
-        return value
-    
-    return attr.asdict(plan, value_serializer=convert_value)
 
 
 @pytest.fixture

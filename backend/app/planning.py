@@ -191,6 +191,11 @@ class Plan:
 
     The plan maintains state across tool calls and tracks progress
     through the steps. It supports both plan-only and plan+execute modes.
+    
+    **Validation:** Plan validators run at construction time and ensure all
+    step dependencies reference valid step IDs and that the dependency graph
+    is acyclic. Note that mutation methods like add_step() re-run validators
+    to maintain consistency.
 
     Attributes:
         plan_id: Unique identifier for this plan
@@ -241,10 +246,11 @@ class Plan:
     def _validate_no_cycles(self, attribute: Any, value: list[PlanStep]) -> None:
         """Ensure dependency graph has no cycles.
         
-        Uses DFS to detect cycles in the dependency graph.
+        Uses DFS to detect cycles in the dependency graph and reports the 
+        actual cycle path for better debugging.
         
         Raises:
-            ValueError: If a cycle is detected
+            ValueError: If a cycle is detected, with the cycle path shown
         """
         from collections import defaultdict
         
@@ -254,31 +260,50 @@ class Plan:
             for dep in step.depends_on:
                 graph[dep].append(step.step_id)
         
-        # DFS cycle detection
+        # DFS cycle detection with path tracking
         visited: set[str] = set()
         rec_stack: set[str] = set()
         
-        def has_cycle(node: str) -> bool:
+        def has_cycle(node: str, path: list[str]) -> tuple[bool, list[str]]:
+            """
+            Depth-first search to detect cycles and return the cycle path if found.
+            
+            Args:
+                node: Current node being visited
+                path: Path from root to current node
+                
+            Returns:
+                Tuple of (cycle_found, cycle_path)
+            """
             visited.add(node)
             rec_stack.add(node)
+            path = path + [node]
             
             for neighbor in graph.get(node, []):
                 if neighbor not in visited:
-                    if has_cycle(neighbor):
-                        return True
+                    cycle_found, cycle_path = has_cycle(neighbor, path)
+                    if cycle_found:
+                        return True, cycle_path
                 elif neighbor in rec_stack:
-                    return True
+                    # Found a back edge; reconstruct the cycle path from neighbor to current node
+                    try:
+                        cycle_start = path.index(neighbor)
+                    except ValueError:
+                        # Fallback: if neighbor is unexpectedly not in path, report a minimal cycle
+                        return True, [neighbor, node, neighbor]
+                    return True, path[cycle_start:] + [neighbor]
             
             rec_stack.remove(node)
-            return False
+            return False, []
         
         # Check all nodes for cycles
         for step in value:
             if step.step_id not in visited:
-                if has_cycle(step.step_id):
+                cycle_found, cycle_path = has_cycle(step.step_id, [])
+                if cycle_found:
+                    cycle_str = " → ".join(cycle_path) if cycle_path else step.step_id
                     raise ValueError(
-                        f"Cycle detected in plan dependencies. "
-                        f"Step '{step.step_id}' is part of a dependency cycle."
+                        f"Cycle detected in plan dependencies: {cycle_str}"
                     )
 
     def get_current_step(self) -> PlanStep | None:
@@ -434,11 +459,25 @@ class Plan:
 
     def add_step(self, step: PlanStep) -> None:
         """
-        Add a step to the plan.
+        Add a step to the plan and re-run validation.
+        
+        This method validates that the new step's dependencies reference
+        valid step IDs and that adding it doesn't create cycles.
 
         Args:
             step: The step to add
+            
+        Raises:
+            ValueError: If adding the step would create invalid dependencies or cycles
         """
+        # Create a temporary list with the new step to validate
+        new_steps = self.steps + [step]
+        
+        # Run validators manually on the new steps list
+        self._validate_step_dependencies(None, new_steps)
+        self._validate_no_cycles(None, new_steps)
+        
+        # If validation passed, add the step
         self.steps.append(step)
         self.updated_at = datetime.now()
 
@@ -539,3 +578,57 @@ class PlanResponse:
     message: str | None = None
     requires_approval: bool = False
     pending_approval_step_id: str | None = None
+
+
+def plan_to_dict(plan: Plan) -> dict[str, Any]:
+    """
+    Convert Plan object to dictionary with proper enum/datetime serialization.
+    
+    This utility handles the conversion of attrs classes to dictionaries,
+    ensuring that enums are serialized to their string values and datetimes
+    are converted to ISO format strings.
+    
+    Args:
+        plan: Plan object to serialize
+        
+    Returns:
+        Dictionary representation of the plan with all values serialized
+    """
+    from datetime import datetime
+    from enum import Enum
+    
+    def convert_value(inst: Any, field: Any, value: Any) -> Any:
+        if isinstance(value, Enum):
+            return value.value
+        elif isinstance(value, datetime):
+            return value.isoformat()
+        return value
+    
+    return attr.asdict(plan, value_serializer=convert_value)
+
+
+def step_to_dict(step: PlanStep) -> dict[str, Any]:
+    """
+    Convert PlanStep object to dictionary with proper enum/datetime serialization.
+    
+    This utility handles the conversion of PlanStep attrs classes to dictionaries,
+    ensuring that enums are serialized to their string values and datetimes
+    are converted to ISO format strings.
+    
+    Args:
+        step: PlanStep object to serialize
+        
+    Returns:
+        Dictionary representation of the step with all values serialized
+    """
+    from datetime import datetime
+    from enum import Enum
+    
+    def convert_value(inst: Any, field: Any, value: Any) -> Any:
+        if isinstance(value, Enum):
+            return value.value
+        elif isinstance(value, datetime):
+            return value.isoformat()
+        return value
+    
+    return attr.asdict(step, value_serializer=convert_value)

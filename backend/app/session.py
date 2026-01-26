@@ -14,7 +14,7 @@ from typing import Any
 
 import attr
 
-from backend.app.planning import Plan
+from backend.app.planning import Plan, plan_to_dict
 
 # Type alias for JSON dictionary
 type JsonDict = dict[str, Any]
@@ -382,17 +382,18 @@ class SessionStore:
         try:
             # Convert nested step dicts to PlanStep objects if needed
             from backend.app.planning import PlanStep, PlanStatus, StepAction
+            from glom import glom
             
-            steps_data = plan_data.get("steps", [])
+            steps_data = glom(plan_data, "steps", default=[])
             steps = []
             for step_data in steps_data:
                 if isinstance(step_data, dict):
                     # Convert action string to enum if needed
-                    action = step_data.get("action")
+                    action = glom(step_data, "action", default=None)
                     if isinstance(action, str):
                         step_data = {**step_data, "action": StepAction(action)}
                     # Convert status string to enum if needed
-                    status = step_data.get("status")
+                    status = glom(step_data, "status", default=None)
                     if isinstance(status, str):
                         step_data = {**step_data, "status": PlanStatus(status)}
                     steps.append(PlanStep(**step_data))
@@ -400,7 +401,7 @@ class SessionStore:
                     steps.append(step_data)
             
             # Convert status string to enum if needed
-            status = plan_data.get("status")
+            status = glom(plan_data, "status", default=None)
             if isinstance(status, str):
                 plan_data = {**plan_data, "status": PlanStatus(status)}
             
@@ -486,18 +487,7 @@ class SessionStore:
 
             # Normalize to dictionary for API compatibility and type consistency
             if isinstance(plan, Plan):
-                # Helper function to convert attrs objects to dicts with enum/datetime handling
-                def convert_value(inst, field, value):
-                    from enum import Enum
-                    from datetime import datetime
-                    
-                    if isinstance(value, Enum):
-                        return value.value
-                    elif isinstance(value, datetime):
-                        return value.isoformat()
-                    return value
-                
-                return attr.asdict(plan, value_serializer=convert_value)
+                return plan_to_dict(plan)
 
             if isinstance(plan, dict):
                 return plan
@@ -688,18 +678,7 @@ class SessionStore:
 
             # Return as dictionary for API compatibility
             if isinstance(plan, Plan):
-                # Helper function to convert attrs objects to dicts with enum/datetime handling
-                def convert_value(inst, field, value):
-                    from enum import Enum
-                    from datetime import datetime
-                    
-                    if isinstance(value, Enum):
-                        return value.value
-                    elif isinstance(value, datetime):
-                        return value.isoformat()
-                    return value
-                
-                return attr.asdict(plan, value_serializer=convert_value)
+                return plan_to_dict(plan)
 
             if isinstance(plan, dict):
                 return plan
