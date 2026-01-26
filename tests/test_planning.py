@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import attr
 import pytest
 from faker import Faker
 
@@ -733,7 +734,6 @@ class TestPlanSerialization:
 
     def test_plan_step_to_json(self) -> None:
         """Test serializing a step to JSON."""
-        import attr
         import json
 
         step = PlanStep(
@@ -1151,3 +1151,127 @@ class TestSessionStorePlanValidation:
 
         with pytest.raises(ValueError, match="plan_id mismatch"):
             await store.update_plan("session_1", "plan_1", mismatched_update)
+
+
+class TestComparePlans:
+    """Tests for plan comparison functionality using deepdiff."""
+
+    def test_compare_identical_plans(self) -> None:
+        """Test comparing two identical plans."""
+        from backend.app.planning import compare_plans
+
+        plan = Plan(
+            plan_id=fake.uuid4(),
+            session_id=fake.uuid4(),
+            title="Test Plan",
+            description="Test plan description",
+            status=PlanStatus.pending,
+        )
+
+        diff = compare_plans(plan, plan)
+
+        assert diff["has_changes"] is False
+        assert len(diff["values_changed"]) == 0
+        assert len(diff["items_added"]) == 0
+        assert len(diff["items_removed"]) == 0
+
+    def test_compare_plans_status_change(self) -> None:
+        """Test comparing plans with status change."""
+        from backend.app.planning import compare_plans
+
+        plan1 = Plan(
+            plan_id=fake.uuid4(),
+            session_id=fake.uuid4(),
+            title="Test Plan",
+            status=PlanStatus.pending,
+        )
+
+        plan2 = attr.evolve(plan1, status=PlanStatus.in_progress)
+
+        diff = compare_plans(plan1, plan2)
+
+        assert diff["has_changes"] is True
+        assert "root['status']" in str(diff["values_changed"])
+
+    def test_compare_plans_with_steps_added(self) -> None:
+        """Test comparing plans with steps added."""
+        from backend.app.planning import compare_plans
+
+        step1 = PlanStep(
+            step_id=fake.uuid4(),
+            action=StepAction.create_file,
+            description="Create file",
+        )
+
+        plan1 = Plan(
+            plan_id=fake.uuid4(),
+            session_id=fake.uuid4(),
+            title="Test Plan",
+            steps=[],
+        )
+
+        plan2 = Plan(
+            plan_id=plan1.plan_id,
+            session_id=plan1.session_id,
+            title=plan1.title,
+            steps=[step1],
+        )
+
+        diff = compare_plans(plan1, plan2)
+
+        assert diff["has_changes"] is True
+        assert len(diff["items_added"]) > 0
+
+    def test_compare_plans_with_title_change(self) -> None:
+        """Test comparing plans with title change."""
+        from backend.app.planning import compare_plans
+
+        plan1 = Plan(
+            plan_id=fake.uuid4(),
+            session_id=fake.uuid4(),
+            title="Original Title",
+        )
+
+        plan2 = attr.evolve(plan1, title="Updated Title")
+
+        diff = compare_plans(plan1, plan2)
+
+        assert diff["has_changes"] is True
+        assert "root['title']" in str(diff["values_changed"])
+
+    def test_compare_plans_with_step_reordering(self) -> None:
+        """Test that compare_plans detects step reordering."""
+        from backend.app.planning import compare_plans
+
+        step1 = PlanStep(
+            step_id="step_1",
+            action=StepAction.create_file,
+            description="Create file A",
+        )
+
+        step2 = PlanStep(
+            step_id="step_2",
+            action=StepAction.create_file,
+            description="Create file B",
+        )
+
+        # Plan with steps in order: step1, step2
+        plan1 = Plan(
+            plan_id=fake.uuid4(),
+            session_id=fake.uuid4(),
+            title="Test Plan",
+            steps=[step1, step2],
+        )
+
+        # Plan with same steps but reordered: step2, step1
+        plan2 = Plan(
+            plan_id=plan1.plan_id,
+            session_id=plan1.session_id,
+            title=plan1.title,
+            steps=[step2, step1],
+        )
+
+        diff = compare_plans(plan1, plan2)
+
+        # Step reordering should be detected as a change
+        assert diff["has_changes"] is True

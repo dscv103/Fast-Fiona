@@ -13,8 +13,9 @@ from datetime import datetime
 from typing import Any
 
 import attr
+from boltons.dictutils import OMD
 
-from backend.app.planning import Plan, plan_to_dict
+from backend.app.planning import Plan, compare_plans, plan_to_dict
 
 # Type alias for JSON dictionary
 type JsonDict = dict[str, Any]
@@ -35,7 +36,7 @@ class Session:
         pending_approvals: Tool requests pending approval (tool_call_id -> request data)
         completed_tool_calls: Tool call IDs that have been executed
         state: Current session state
-        plans: Dictionary of plan_id -> Plan for this session
+        plans: OrderedMultiDict of plan_id -> Plan for deterministic iteration order
         active_plan_id: Currently active plan ID (if any)
     """
 
@@ -46,7 +47,7 @@ class Session:
     pending_approvals: JsonDict = attr.field(factory=dict)
     completed_tool_calls: set[str] = attr.field(factory=set)
     state: str = attr.field(default="active")
-    plans: JsonDict = attr.field(factory=dict)
+    plans: OMD = attr.field(factory=OMD)  # Preserves insertion order
     active_plan_id: str | None = attr.field(default=None)
 
     @state.validator
@@ -55,6 +56,19 @@ class Session:
         allowed_states = {"active", "waiting_approval", "completed", "planning", "executing_plan"}
         if value not in allowed_states:
             raise ValueError(f"Invalid state '{value}'. Must be one of {allowed_states}")
+
+    def list_plans_ordered(self) -> list[tuple[str, Plan]]:
+        """
+        Return plans in insertion order.
+
+        The OMD (OrderedMultiDict) preserves insertion order, ensuring
+        deterministic iteration which is important for plan execution order
+        and debugging.
+
+        Returns:
+            List of (plan_id, plan) tuples in insertion order
+        """
+        return list(self.plans.items())
 
 
 @attr.define
@@ -183,7 +197,9 @@ class SessionStore:
                 },
             )
 
-    async def add_pending_approval(self, session_id: str, tool_call_id: str, request: dict) -> None:
+    async def add_pending_approval(
+        self, session_id: str, tool_call_id: str, request: dict[str, Any]
+    ) -> None:
         """
         Add a pending approval request to the session.
 
@@ -381,9 +397,10 @@ class SessionStore:
         """
         try:
             # Convert nested step dicts to PlanStep objects if needed
-            from backend.app.planning import PlanStep, PlanStatus, StepAction
             from glom import glom
-            
+
+            from backend.app.planning import PlanStatus, PlanStep, StepAction
+
             steps_data = glom(plan_data, "steps", default=[])
             steps = []
             for step_data in steps_data:
@@ -399,12 +416,12 @@ class SessionStore:
                     steps.append(PlanStep(**step_data))
                 else:
                     steps.append(step_data)
-            
+
             # Convert status string to enum if needed
             status = glom(plan_data, "status", default=None)
             if isinstance(status, str):
                 plan_data = {**plan_data, "status": PlanStatus(status)}
-            
+
             # Create the plan with converted steps
             validated_plan = Plan(**{**plan_data, "steps": steps})
         except (TypeError, ValueError, KeyError) as e:
@@ -542,6 +559,30 @@ class SessionStore:
                 return False
 
             validated_plan = self._validate_and_check_plan_id(plan_id, plan_data)
+
+            # Log plan differences using DeepDiff
+            old_plan = session.plans.get(plan_id)
+            if old_plan and isinstance(old_plan, Plan):
+                diff = compare_plans(old_plan, validated_plan)
+                if diff["has_changes"]:
+                    # Count changes for summary
+                    num_values_changed = len(diff["values_changed"])
+                    num_items_added = len(diff["items_added"])
+                    num_items_removed = len(diff["items_removed"])
+
+                    logger.info(
+                        f"Plan updated with changes: {num_values_changed} values changed, "
+                        f"{num_items_added} items added, {num_items_removed} items removed",
+                        extra={
+                            "session_id": session_id,
+                            "operation": "update_plan",
+                            "plan_id": plan_id,
+                            "has_changes": True,
+                            "values_changed": diff["values_changed"],
+                            "items_added": diff["items_added"],
+                            "items_removed": diff["items_removed"],
+                        },
+                    )
 
             session.plans[plan_id] = validated_plan
             session.last_activity = datetime.now()
