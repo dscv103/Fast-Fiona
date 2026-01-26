@@ -397,7 +397,15 @@ class Plan(BaseModel):
             # setting invalid values on the nested PlanStep instance.
             updated_step = step.model_copy(update=kwargs)
         except Exception:
-            logger.exception("Failed to update plan step %s with %r", step_id, kwargs)
+            logger.exception(
+                "Failed to update plan step",
+                extra={
+                    "plan_id": self.plan_id,
+                    "session_id": self.session_id,
+                    "step_id": step_id,
+                    "kwargs": kwargs,
+                },
+            )
             return False
 
         # Replace the existing step in the list with the validated copy.

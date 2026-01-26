@@ -107,7 +107,14 @@ async def execute_tool_call(
         ValueError: If tool is unknown
         PermissionError: If tool requires approval
     """
-    logger.info(f"Executing tool: {tool_name} with args: {args}")
+    logger.info(
+        "Executing tool",
+        extra={
+            "session_id": session_id,
+            "tool_name": tool_name,
+            "args": args,
+        },
+    )
 
     # Filesystem tools
     if tool_name == "read_file":
@@ -227,11 +234,27 @@ async def handle_deferred_results(
         # Parse the result
         result = DeferredToolResult(**result_data)
 
-        logger.info(f"Processing deferred result for {tool_call_id}: approved={result.approved}")
+        logger.info(
+            "Processing deferred result",
+            extra={
+                "session_id": session_id,
+                "operation": "process_deferred_result",
+                "tool_call_id": tool_call_id,
+                "approved": result.approved,
+            },
+        )
 
         # Check if this tool call was already completed
         if session_store.is_tool_completed(session_id, result.tool_call_id):
-            logger.info(f"Tool call {result.tool_call_id} already completed, skipping")
+            logger.info(
+                "Tool call already completed, skipping",
+                extra={
+                    "session_id": session_id,
+                    "operation": "process_deferred_result",
+                    "tool_call_id": result.tool_call_id,
+                    "reason": "already_completed",
+                },
+            )
             processed_results[tool_call_id] = {
                 "skipped": True,
                 "reason": "Already completed",
@@ -242,8 +265,13 @@ async def handle_deferred_results(
         pending_request = session.pending_approvals.get(tool_call_id)
         if pending_request is None:
             logger.warning(
-                f"Tool call {tool_call_id} not in pending approvals "
-                "(may have been resolved concurrently)"
+                "Tool call not in pending approvals",
+                extra={
+                    "session_id": session_id,
+                    "operation": "process_deferred_result",
+                    "tool_call_id": tool_call_id,
+                    "reason": "not_found_or_resolved_concurrently",
+                },
             )
             processed_results[tool_call_id] = {
                 "error": "Tool call not found in pending approvals",
@@ -270,7 +298,15 @@ async def handle_deferred_results(
                 session_store.resolve_approval(session_id, tool_call_id, execution_result)
 
             except Exception as e:
-                logger.error(f"Error executing approved tool call: {e}")
+                logger.error(
+                    "Error executing approved tool call",
+                    extra={
+                        "session_id": session_id,
+                        "operation": "execute_approved_tool",
+                        "tool_call_id": tool_call_id,
+                        "error": str(e),
+                    },
+                )
                 processed_results[tool_call_id] = {
                     "success": False,
                     "error": str(e),
@@ -350,13 +386,25 @@ async def run_agent(
         )
 
         logger.info(
-            f"Processing request for session {request.session_id} in {workspace_root} "
-            f"(mode: {request.mode})"
+            "Processing request",
+            extra={
+                "session_id": request.session_id,
+                "operation": "run_agent",
+                "workspace_root": str(workspace_root),
+                "mode": str(request.mode),
+            },
         )
 
         # Handle deferred results if provided (takes precedence over plan modes)
         if request.deferred_results:
-            logger.info(f"Processing {len(request.deferred_results)} deferred results")
+            logger.info(
+                "Processing deferred results",
+                extra={
+                    "session_id": request.session_id,
+                    "operation": "run_agent",
+                    "deferred_count": len(request.deferred_results),
+                },
+            )
             deferred_data = await handle_deferred_results(
                 request.session_id,
                 request.deferred_results,
@@ -437,7 +485,15 @@ async def run_agent(
                     f"{status_result['untracked']} untracked files"
                 )
             except Exception as e:
-                logger.error(f"Error executing git status: {e}")
+                logger.error(
+                    "Error executing git status",
+                    extra={
+                        "session_id": request.session_id,
+                        "operation": "run_agent",
+                        "tool_name": "git_status",
+                        "error": str(e),
+                    },
+                )
                 return AgentRunFinal(message=f"Could not get git status: {str(e)}")
 
         elif "list" in request.prompt.lower():
@@ -457,7 +513,15 @@ async def run_agent(
                     + (f" and {len(files) - 10} more" if len(files) > 10 else "")
                 )
             except Exception as e:
-                logger.error(f"Error listing files: {e}")
+                logger.error(
+                    "Error listing files",
+                    extra={
+                        "session_id": request.session_id,
+                        "operation": "run_agent",
+                        "tool_name": "list_files",
+                        "error": str(e),
+                    },
+                )
                 return AgentRunFinal(message=f"Could not list files: {str(e)}")
 
         else:
@@ -472,13 +536,33 @@ async def run_agent(
     except HTTPException:
         raise
     except ValueError as e:
-        logger.error(f"Validation error: {e}")
+        logger.error(
+            "Validation error",
+            extra={
+                "session_id": request.session_id if "request" in dir() else None,
+                "operation": "run_agent",
+                "error": str(e),
+            },
+        )
         raise HTTPException(status_code=400, detail=str(e)) from e
     except PermissionError as e:
-        logger.error(f"Permission error: {e}")
+        logger.error(
+            "Permission error",
+            extra={
+                "session_id": request.session_id if "request" in dir() else None,
+                "operation": "run_agent",
+                "error": str(e),
+            },
+        )
         raise HTTPException(status_code=403, detail=str(e)) from e
     except Exception as e:
-        logger.exception("Unexpected error in run_agent")
+        logger.exception(
+            "Unexpected error in run_agent",
+            extra={
+                "session_id": request.session_id if "request" in dir() else None,
+                "operation": "run_agent",
+            },
+        )
         raise HTTPException(
             status_code=500,
             detail=f"Agent execution failed: {str(e)}",
@@ -506,7 +590,14 @@ async def handle_plan_request(
         existing_plan_data = session_store.get_plan(request.session_id, request.plan_id)
         if existing_plan_data:
             plan = Plan(**existing_plan_data)
-            logger.info(f"Continuing existing plan: {plan_id}")
+            logger.info(
+                "Continuing existing plan",
+                extra={
+                    "session_id": request.session_id,
+                    "operation": "handle_plan_request",
+                    "plan_id": plan_id,
+                },
+            )
         else:
             raise HTTPException(
                 status_code=404,
@@ -522,7 +613,15 @@ async def handle_plan_request(
             plan_id,
             plan.model_dump(),
         )
-        logger.info(f"Generated and stored new plan: {plan_id}")
+        logger.info(
+            "Generated and stored new plan",
+            extra={
+                "session_id": request.session_id,
+                "operation": "handle_plan_request",
+                "plan_id": plan_id,
+                "step_count": len(plan.steps),
+            },
+        )
 
     # For plan_only mode, return the plan without executing
     if request.mode == ExecutionMode.plan_only:

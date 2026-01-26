@@ -113,13 +113,30 @@ def is_command_allowed(deps: CodingDependencies, command: str) -> bool:
     """
     # Block shell metacharacters to prevent command chaining/injection
     if _contains_shell_metacharacters(command):
-        logger.warning(f"Command contains shell metacharacters: {command}")
+        logger.warning(
+            "Command blocked: contains shell metacharacters",
+            extra={
+                "session_id": deps.session_id,
+                "tool_name": "execute_shell",
+                "command": command,
+                "reason": "shell_metacharacters",
+            },
+        )
         return False
 
     # Check against denied patterns first
     for pattern in deps.denied_patterns:
         if pattern in command:
-            logger.warning(f"Command denied by pattern '{pattern}': {command}")
+            logger.warning(
+                "Command blocked: denied pattern",
+                extra={
+                    "session_id": deps.session_id,
+                    "tool_name": "execute_shell",
+                    "command": command,
+                    "reason": "denied_pattern",
+                    "pattern": pattern,
+                },
+            )
             return False
 
     # Extract the first command (handle pipes, redirects, etc.)
@@ -130,7 +147,15 @@ def is_command_allowed(deps: CodingDependencies, command: str) -> bool:
         base_command = parts[0]
     except ValueError:
         # If command can't be parsed, deny it
-        logger.warning(f"Cannot parse command: {command}")
+        logger.warning(
+            "Command blocked: cannot parse",
+            extra={
+                "session_id": deps.session_id,
+                "tool_name": "execute_shell",
+                "command": command,
+                "reason": "parse_error",
+            },
+        )
         return False
 
     # Check if base command is in allowed list
@@ -138,7 +163,16 @@ def is_command_allowed(deps: CodingDependencies, command: str) -> bool:
         if base_command == allowed or base_command.endswith(f"/{allowed}"):
             return True
 
-    logger.warning(f"Command not in allow-list: {base_command}")
+    logger.warning(
+        "Command blocked: not in allow-list",
+        extra={
+            "session_id": deps.session_id,
+            "tool_name": "execute_shell",
+            "command": command,
+            "reason": "not_allowed",
+            "base_command": base_command,
+        },
+    )
     return False
 
 
@@ -237,7 +271,15 @@ async def execute_shell(
         raise ValueError(f"Working directory is not a directory: {cwd}")
 
     logger.info(
-        f"Executing command in {cwd}: {command} (timeout: {timeout_sec}s, network: {allow_network})"
+        "Executing shell command",
+        extra={
+            "session_id": deps.session_id,
+            "tool_name": "execute_shell",
+            "command": command,
+            "cwd": cwd,
+            "timeout_sec": timeout_sec,
+            "allow_network": allow_network,
+        },
     )
 
     # Get restricted environment for security
@@ -260,19 +302,43 @@ async def execute_shell(
         stderr = process.stderr.decode("utf-8", errors="replace")
 
     except TimeoutError:
-        logger.warning(f"Command timed out after {timeout_sec}s: {command}")
+        logger.warning(
+            "Command timed out",
+            extra={
+                "session_id": deps.session_id,
+                "tool_name": "execute_shell",
+                "command": command,
+                "timeout_sec": timeout_sec,
+            },
+        )
         timed_out = True
         exit_code = -1
         stdout = ""
         stderr = f"Command timed out after {timeout_sec} seconds"
 
     except Exception as e:
-        logger.error(f"Error executing command: {e}")
+        logger.error(
+            "Error executing command",
+            extra={
+                "session_id": deps.session_id,
+                "tool_name": "execute_shell",
+                "command": command,
+                "error": str(e),
+            },
+        )
         exit_code = -1
         stdout = ""
         stderr = f"Execution error: {str(e)}"
 
-    logger.info(f"Command completed with exit code {exit_code}")
+    logger.info(
+        "Command completed",
+        extra={
+            "session_id": deps.session_id,
+            "tool_name": "execute_shell",
+            "command": command,
+            "exit_code": exit_code,
+        },
+    )
 
     return ShellResult(
         exit_code=exit_code,
