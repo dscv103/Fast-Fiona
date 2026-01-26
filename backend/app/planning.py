@@ -43,6 +43,7 @@ from enum import Enum
 from typing import Any, Literal
 
 import attr
+from deepdiff import DeepDiff
 
 logger = logging.getLogger(__name__)
 
@@ -632,3 +633,52 @@ def step_to_dict(step: PlanStep) -> dict[str, Any]:
         return value
     
     return attr.asdict(step, value_serializer=convert_value)
+
+
+def compare_plans(old_plan: Plan, new_plan: Plan) -> dict[str, Any]:
+    """
+    Compare two plans and return detailed differences.
+    
+    Uses DeepDiff to provide meaningful comparison of plan structure,
+    including changes to status, steps, and metadata.
+    
+    Args:
+        old_plan: Original plan for comparison
+        new_plan: Updated plan for comparison
+        
+    Returns:
+        Dictionary with comparison results:
+        - has_changes: Boolean indicating if any changes detected
+        - values_changed: Dict of changed field paths and their old/new values
+        - items_added: Dict of added items (e.g., new steps)
+        - items_removed: Dict of removed items
+        - type_changes: Dict of fields that changed type
+        
+    Example:
+        >>> old = Plan(plan_id="p1", session_id="s1", title="Test", status=PlanStatus.pending)
+        >>> new = attr.evolve(old, status=PlanStatus.in_progress)
+        >>> diff = compare_plans(old, new)
+        >>> diff["has_changes"]
+        True
+        >>> "root['status']" in str(diff["values_changed"])
+        True
+    """
+    # Convert plans to dictionaries for comparison
+    old_dict = plan_to_dict(old_plan)
+    new_dict = plan_to_dict(new_plan)
+    
+    # Perform deep comparison, ignoring order for lists where order doesn't matter semantically
+    diff = DeepDiff(
+        old_dict,
+        new_dict,
+        ignore_order=True,
+        verbose_level=2,  # Include both old and new values
+    )
+    
+    return {
+        "has_changes": bool(diff),
+        "values_changed": diff.get("values_changed", {}),
+        "items_added": diff.get("iterable_item_added", {}),
+        "items_removed": diff.get("iterable_item_removed", {}),
+        "type_changes": diff.get("type_changes", {}),
+    }

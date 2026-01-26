@@ -19,12 +19,15 @@ import anyio
 import attr
 from filelock import FileLock
 from more_itertools import chunked
+from rich.console import Console
+from rich.progress import Progress, SpinnerColumn, TextColumn, BarColumn
 
 from backend.app.config import DEFAULT_MAX_SEARCH_MATCHES
 from backend.app.deps import CodingDependencies
 from backend.app.schemas import JsonList
 
 logger = logging.getLogger(__name__)
+console = Console()
 
 # Hard limit to prevent resource exhaustion
 MAX_SEARCH_MATCHES_LIMIT = 10000
@@ -523,6 +526,7 @@ async def search_files(
     directory: str = ".",
     file_glob: str = "**/*",
     max_matches: int = DEFAULT_MAX_SEARCH_MATCHES,
+    show_progress: bool = False,
 ) -> JsonList:
     """
     Search for pattern in files recursively.
@@ -537,6 +541,7 @@ async def search_files(
         directory: Directory to search relative to workspace_root
         file_glob: Glob pattern for files to search (default: all files)
         max_matches: Maximum number of matches to return (default: 100, max: 10000)
+        show_progress: Whether to display rich progress bar (default: False)
 
     Returns:
         List of match dictionaries with file_path, line_number, and line_content
@@ -578,48 +583,29 @@ async def search_files(
         # Generator - no memory allocation until needed
         file_paths = _iter_matching_files(safe_path, file_glob)
 
-        # Process in batches for efficient I/O
-        for batch in chunked(file_paths, _FILE_BATCH_SIZE):
-            for file_path in batch:
-                # Early termination when max reached
-                if len(matches) >= max_matches:
-                    logger.info(
-                        "Searched files (stopped early at max_matches)",
-                        extra={
-                            "session_id": deps.session_id,
-                            "tool_name": "search_files",
-                            "directory": directory,
-                            "pattern": pattern,
-                            "match_count": len(matches),
-                            "files_processed": files_processed,
-                            "early_termination": True,
-                        },
-                    )
-                    return matches
-
-                files_processed += 1
-
-                try:
-                    # Skip if file is too large
-                    file_size = file_path.stat().st_size
-                    if file_size > deps.max_file_size_bytes:
-                        logger.debug(
-                            "Skipping large file",
-                            extra={
-                                "session_id": deps.session_id,
-                                "tool_name": "search_files",
-                                "filepath": str(file_path),
-                                "reason": "file_too_large",
-                            },
-                        )
-                        continue
-
-                    # Read file content with retry for transient failures
-                    content = await _read_file_content(file_path)
-
-                    # Search each line
-                    for line_num, line in enumerate(content.splitlines(), start=1):
+        # Wrap search logic in progress bar if requested
+        if show_progress:
+            # Collect files for progress tracking
+            # Note: This loads all file paths into memory but provides better UX
+            file_list = list(file_paths)
+            
+            with Progress(
+                SpinnerColumn(),
+                TextColumn("[progress.description]{task.description}"),
+                BarColumn(),
+                TextColumn("[progress.percentage]{task.percentage:>3.0f}%"),
+                console=console,
+            ) as progress:
+                task = progress.add_task(
+                    f"Searching for '{pattern}'",
+                    total=len(file_list),
+                )
+                
+                for batch in chunked(file_list, _FILE_BATCH_SIZE):
+                    for file_path in batch:
+                        # Early termination when max reached
                         if len(matches) >= max_matches:
+                            progress.update(task, completed=len(file_list))
                             logger.info(
                                 "Searched files (stopped early at max_matches)",
                                 extra={
@@ -634,29 +620,149 @@ async def search_files(
                             )
                             return matches
 
-                        if regex.search(line):
-                            relative_path = file_path.relative_to(deps.workspace_root)
-                            matches.append(
-                                {
-                                    "file_path": str(relative_path),
-                                    "line_number": line_num,
-                                    "line_content": line.strip(),
-                                }
-                            )
+                        files_processed += 1
+                        progress.update(task, advance=1)
 
-                except (UnicodeDecodeError, OSError) as e:
-                    # Skip files that can't be read as text
-                    logger.debug(
-                        "Skipping file",
-                        extra={
-                            "session_id": deps.session_id,
-                            "tool_name": "search_files",
-                            "filepath": str(file_path),
-                            "reason": "read_error",
-                            "error": str(e),
-                        },
-                    )
-                    continue
+                        try:
+                            # Skip if file is too large
+                            file_size = file_path.stat().st_size
+                            if file_size > deps.max_file_size_bytes:
+                                logger.debug(
+                                    "Skipping large file",
+                                    extra={
+                                        "session_id": deps.session_id,
+                                        "tool_name": "search_files",
+                                        "filepath": str(file_path),
+                                        "reason": "file_too_large",
+                                    },
+                                )
+                                continue
+
+                            # Read file content with retry for transient failures
+                            content = await _read_file_content(file_path)
+
+                            # Search each line
+                            for line_num, line in enumerate(content.splitlines(), start=1):
+                                if len(matches) >= max_matches:
+                                    progress.update(task, completed=len(file_list))
+                                    logger.info(
+                                        "Searched files (stopped early at max_matches)",
+                                        extra={
+                                            "session_id": deps.session_id,
+                                            "tool_name": "search_files",
+                                            "directory": directory,
+                                            "pattern": pattern,
+                                            "match_count": len(matches),
+                                            "files_processed": files_processed,
+                                            "early_termination": True,
+                                        },
+                                    )
+                                    return matches
+
+                                if regex.search(line):
+                                    relative_path = file_path.relative_to(deps.workspace_root)
+                                    matches.append(
+                                        {
+                                            "file_path": str(relative_path),
+                                            "line_number": line_num,
+                                            "line_content": line.strip(),
+                                        }
+                                    )
+
+                        except (UnicodeDecodeError, OSError) as e:
+                            # Skip files that can't be read as text
+                            logger.debug(
+                                "Skipping file",
+                                extra={
+                                    "session_id": deps.session_id,
+                                    "tool_name": "search_files",
+                                    "filepath": str(file_path),
+                                    "reason": "read_error",
+                                    "error": str(e),
+                                },
+                            )
+                            continue
+        else:
+            # Original behavior without progress tracking
+            # Process in batches for efficient I/O
+            for batch in chunked(file_paths, _FILE_BATCH_SIZE):
+                for file_path in batch:
+                    # Early termination when max reached
+                    if len(matches) >= max_matches:
+                        logger.info(
+                            "Searched files (stopped early at max_matches)",
+                            extra={
+                                "session_id": deps.session_id,
+                                "tool_name": "search_files",
+                                "directory": directory,
+                                "pattern": pattern,
+                                "match_count": len(matches),
+                                "files_processed": files_processed,
+                                "early_termination": True,
+                            },
+                        )
+                        return matches
+
+                    files_processed += 1
+
+                    try:
+                        # Skip if file is too large
+                        file_size = file_path.stat().st_size
+                        if file_size > deps.max_file_size_bytes:
+                            logger.debug(
+                                "Skipping large file",
+                                extra={
+                                    "session_id": deps.session_id,
+                                    "tool_name": "search_files",
+                                    "filepath": str(file_path),
+                                    "reason": "file_too_large",
+                                },
+                            )
+                            continue
+
+                        # Read file content with retry for transient failures
+                        content = await _read_file_content(file_path)
+
+                        # Search each line
+                        for line_num, line in enumerate(content.splitlines(), start=1):
+                            if len(matches) >= max_matches:
+                                logger.info(
+                                    "Searched files (stopped early at max_matches)",
+                                    extra={
+                                        "session_id": deps.session_id,
+                                        "tool_name": "search_files",
+                                        "directory": directory,
+                                        "pattern": pattern,
+                                        "match_count": len(matches),
+                                        "files_processed": files_processed,
+                                        "early_termination": True,
+                                    },
+                                )
+                                return matches
+
+                            if regex.search(line):
+                                relative_path = file_path.relative_to(deps.workspace_root)
+                                matches.append(
+                                    {
+                                        "file_path": str(relative_path),
+                                        "line_number": line_num,
+                                        "line_content": line.strip(),
+                                    }
+                                )
+
+                    except (UnicodeDecodeError, OSError) as e:
+                        # Skip files that can't be read as text
+                        logger.debug(
+                            "Skipping file",
+                            extra={
+                                "session_id": deps.session_id,
+                                "tool_name": "search_files",
+                                "filepath": str(file_path),
+                                "reason": "read_error",
+                                "error": str(e),
+                            },
+                        )
+                        continue
 
         logger.info(
             "Searched files",

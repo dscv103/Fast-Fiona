@@ -1121,3 +1121,57 @@ async def test_search_files_memory_efficient_with_large_workspace(
         assert "MEMORY_TEST_TARGET" in match["line_content"]
         assert match["file_path"].startswith("large_workspace/")
         assert match["file_path"].endswith(".py")
+
+
+@pytest.mark.anyio
+async def test_search_files_with_progress(tmp_workspace: Path) -> None:
+    """Test search_files with progress bar enabled."""
+    from backend.app.tools.fs import search_files
+
+    # Create test files
+    (tmp_workspace / "file1.txt").write_text("Hello world\nTest pattern here\n")
+    (tmp_workspace / "file2.txt").write_text("Another file\nTest pattern again\n")
+
+    deps = CodingDependencies(
+        session_id="test-session",
+        workspace_root=tmp_workspace,
+    )
+
+    # Test with progress enabled - should work without errors
+    result = await search_files(
+        deps=deps,
+        pattern="Test pattern",
+        directory=".",
+        show_progress=True,  # Enable progress bar
+    )
+
+    # Verify results
+    assert len(result) == 2
+    assert all("Test pattern" in match["line_content"] for match in result)
+
+
+@pytest.mark.anyio
+async def test_search_files_without_progress(tmp_workspace: Path) -> None:
+    """Test search_files with progress bar disabled (default behavior)."""
+    from backend.app.tools.fs import search_files
+
+    # Create test files
+    (tmp_workspace / "file1.txt").write_text("Hello world\nTest pattern here\n")
+    (tmp_workspace / "file2.txt").write_text("Another file\nTest pattern again\n")
+
+    deps = CodingDependencies(
+        session_id="test-session",
+        workspace_root=tmp_workspace,
+    )
+
+    # Test with progress disabled (default)
+    result = await search_files(
+        deps=deps,
+        pattern="Test pattern",
+        directory=".",
+        show_progress=False,
+    )
+
+    # Verify results
+    assert len(result) == 2
+    assert all("Test pattern" in match["line_content"] for match in result)

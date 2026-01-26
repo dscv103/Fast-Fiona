@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 
+import attr
 import pytest
 from faker import Faker
 
@@ -545,3 +546,80 @@ async def test_concurrent_singleton_initialization() -> None:
     first_store = stores[0]
     for store in stores[1:]:
         assert store is first_store
+
+
+@pytest.mark.anyio
+async def test_session_plans_ordered_multidict(session_store: SessionStore) -> None:
+    """Test that Session.plans uses OMD and preserves insertion order."""
+    session_id = fake.uuid4()
+    workspace_root = "/tmp/workspace"
+
+    # Create session
+    session = await session_store.get_or_create(session_id, workspace_root)
+
+    # Create three plans with specific IDs
+    plan_z = Plan(
+        plan_id="plan-z",
+        session_id=session_id,
+        title="Plan Z",
+    )
+    plan_a = Plan(
+        plan_id="plan-a",
+        session_id=session_id,
+        title="Plan A",
+    )
+    plan_m = Plan(
+        plan_id="plan-m",
+        session_id=session_id,
+        title="Plan M",
+    )
+
+    # Add plans in z, a, m order
+    session.plans["plan-z"] = plan_z
+    session.plans["plan-a"] = plan_a
+    session.plans["plan-m"] = plan_m
+
+    # Verify insertion order is preserved (not alphabetical)
+    plan_ids = list(session.plans.keys())
+    assert plan_ids == ["plan-z", "plan-a", "plan-m"]
+
+    # Test list_plans_ordered method
+    ordered_plans = session.list_plans_ordered()
+    assert len(ordered_plans) == 3
+    assert ordered_plans[0][0] == "plan-z"
+    assert ordered_plans[1][0] == "plan-a"
+    assert ordered_plans[2][0] == "plan-m"
+
+
+@pytest.mark.anyio
+async def test_update_plan_logs_differences(session_store: SessionStore, caplog) -> None:
+    """Test that update_plan logs differences using DeepDiff."""
+    import logging
+    from backend.app.planning import plan_to_dict
+
+    # Set log level to INFO to capture the log messages
+    caplog.set_level(logging.INFO)
+
+    session_id = fake.uuid4()
+    workspace_root = "/tmp/workspace"
+
+    # Create session
+    await session_store.get_or_create(session_id, workspace_root)
+
+    # Create initial plan
+    plan1 = Plan(
+        plan_id="plan-1",
+        session_id=session_id,
+        title="Original Title",
+        status=PlanStatus.pending,
+    )
+
+    # Store initial plan
+    await session_store.store_plan(session_id, "plan-1", plan_to_dict(plan1))
+
+    # Update plan with status change
+    plan2 = attr.evolve(plan1, status=PlanStatus.in_progress)
+    await session_store.update_plan(session_id, "plan-1", plan_to_dict(plan2))
+
+    # Check that changes were logged
+    assert any("Plan updated with changes" in record.message for record in caplog.records)
