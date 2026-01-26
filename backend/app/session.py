@@ -7,9 +7,9 @@ including tracking pending approvals, completed tool calls, and session state.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from datetime import datetime
-from threading import Lock
 from typing import Any
 
 import attr
@@ -59,10 +59,10 @@ class Session:
 @attr.define
 class SessionStore:
     """
-    Thread-safe in-memory storage for agent sessions.
+    Async-safe in-memory storage for agent sessions.
 
-    This class provides a thread-safe singleton store for managing multiple
-    concurrent agent sessions with locking for all operations.
+    This class provides an async-safe singleton store for managing multiple
+    concurrent agent sessions with asyncio.Lock for all operations.
 
     Note:
         MVP Limitation: Sessions accumulate indefinitely in memory. For production,
@@ -74,9 +74,9 @@ class SessionStore:
     """
 
     _sessions: dict[str, Session] = attr.field(factory=dict, init=False)
-    _lock: Lock = attr.field(factory=Lock, init=False)
+    _lock: asyncio.Lock = attr.field(factory=asyncio.Lock, init=False)
 
-    def get_or_create(self, session_id: str, workspace_root: str) -> Session:
+    async def get_or_create(self, session_id: str, workspace_root: str) -> Session:
         """
         Get existing session or create a new one.
 
@@ -87,7 +87,7 @@ class SessionStore:
         Returns:
             Session instance (existing or newly created)
         """
-        with self._lock:
+        async with self._lock:
             if session_id in self._sessions:
                 session = self._sessions[session_id]
                 session.last_activity = datetime.now()
@@ -122,7 +122,7 @@ class SessionStore:
             )
             return session
 
-    def get(self, session_id: str) -> Session | None:
+    async def get(self, session_id: str) -> Session | None:
         """
         Get session by ID.
 
@@ -132,7 +132,7 @@ class SessionStore:
         Returns:
             Session instance or None if not found
         """
-        with self._lock:
+        async with self._lock:
             session = self._sessions.get(session_id)
             if session:
                 session.last_activity = datetime.now()
@@ -153,14 +153,14 @@ class SessionStore:
                 )
             return session
 
-    def update(self, session: Session) -> None:
+    async def update(self, session: Session) -> None:
         """
         Update session data.
 
         Args:
             session: Session instance with updated data
         """
-        with self._lock:
+        async with self._lock:
             if session.session_id not in self._sessions:
                 logger.warning(
                     "Attempted to update non-existent session",
@@ -182,7 +182,7 @@ class SessionStore:
                 },
             )
 
-    def add_pending_approval(self, session_id: str, tool_call_id: str, request: dict) -> None:
+    async def add_pending_approval(self, session_id: str, tool_call_id: str, request: dict) -> None:
         """
         Add a pending approval request to the session.
 
@@ -194,7 +194,7 @@ class SessionStore:
         Raises:
             ValueError: If session does not exist
         """
-        with self._lock:
+        async with self._lock:
             session = self._sessions.get(session_id)
             if not session:
                 raise ValueError(f"Session not found: {session_id}")
@@ -211,7 +211,7 @@ class SessionStore:
                 },
             )
 
-    def resolve_approval(self, session_id: str, tool_call_id: str, result: Any) -> None:
+    async def resolve_approval(self, session_id: str, tool_call_id: str, result: Any) -> None:
         """
         Resolve a pending approval request.
 
@@ -223,7 +223,7 @@ class SessionStore:
         Raises:
             ValueError: If session or pending approval does not exist
         """
-        with self._lock:
+        async with self._lock:
             session = self._sessions.get(session_id)
             if not session:
                 raise ValueError(f"Session not found: {session_id}")
@@ -256,7 +256,7 @@ class SessionStore:
                 },
             )
 
-    def mark_tool_completed(self, session_id: str, tool_call_id: str) -> None:
+    async def mark_tool_completed(self, session_id: str, tool_call_id: str) -> None:
         """
         Mark a tool call as completed.
 
@@ -267,7 +267,7 @@ class SessionStore:
         Raises:
             ValueError: If session does not exist
         """
-        with self._lock:
+        async with self._lock:
             session = self._sessions.get(session_id)
             if not session:
                 raise ValueError(f"Session not found: {session_id}")
@@ -283,7 +283,7 @@ class SessionStore:
                 },
             )
 
-    def is_tool_completed(self, session_id: str, tool_call_id: str) -> bool:
+    async def is_tool_completed(self, session_id: str, tool_call_id: str) -> bool:
         """
         Check if a tool call has been completed.
 
@@ -294,7 +294,7 @@ class SessionStore:
         Returns:
             True if tool call has been completed, False otherwise
         """
-        with self._lock:
+        async with self._lock:
             session = self._sessions.get(session_id)
             if not session:
                 logger.debug(
@@ -308,14 +308,14 @@ class SessionStore:
 
             return tool_call_id in session.completed_tool_calls
 
-    def clear_session(self, session_id: str) -> None:
+    async def clear_session(self, session_id: str) -> None:
         """
         Clear a session and all its data.
 
         Args:
             session_id: Session identifier to clear
         """
-        with self._lock:
+        async with self._lock:
             if session_id in self._sessions:
                 del self._sessions[session_id]
                 logger.info(
@@ -334,14 +334,14 @@ class SessionStore:
                     },
                 )
 
-    def list_sessions(self) -> list[str]:
+    async def list_sessions(self) -> list[str]:
         """
         List all active session IDs.
 
         Returns:
             List of session IDs
         """
-        with self._lock:
+        async with self._lock:
             session_ids = list(self._sessions.keys())
             logger.debug(
                 "Listed active sessions",
@@ -352,14 +352,14 @@ class SessionStore:
             )
             return session_ids
 
-    def get_session_count(self) -> int:
+    async def get_session_count(self) -> int:
         """
         Get the total number of active sessions.
 
         Returns:
             Number of active sessions
         """
-        with self._lock:
+        async with self._lock:
             return len(self._sessions)
 
     # Plan management methods
@@ -394,7 +394,7 @@ class SessionStore:
 
         return validated_plan
 
-    def store_plan(self, session_id: str, plan_id: str, plan_data: JsonDict) -> None:
+    async def store_plan(self, session_id: str, plan_id: str, plan_data: JsonDict) -> None:
         """
         Store a plan in the session with validation.
 
@@ -406,7 +406,7 @@ class SessionStore:
         Raises:
             ValueError: If session does not exist or plan_data is invalid
         """
-        with self._lock:
+        async with self._lock:
             session = self._sessions.get(session_id)
             if not session:
                 raise ValueError(f"Session not found: {session_id}")
@@ -424,7 +424,7 @@ class SessionStore:
                 },
             )
 
-    def get_plan(self, session_id: str, plan_id: str) -> JsonDict | None:
+    async def get_plan(self, session_id: str, plan_id: str) -> JsonDict | None:
         """
         Get a plan from the session.
 
@@ -435,7 +435,7 @@ class SessionStore:
         Returns:
             Plan data as dictionary or None if not found
         """
-        with self._lock:
+        async with self._lock:
             session = self._sessions.get(session_id)
             if not session:
                 logger.debug(
@@ -479,7 +479,7 @@ class SessionStore:
             )
             return None
 
-    def update_plan(self, session_id: str, plan_id: str, plan_data: JsonDict) -> bool:
+    async def update_plan(self, session_id: str, plan_id: str, plan_data: JsonDict) -> bool:
         """
         Update a plan in the session with validation.
 
@@ -494,7 +494,7 @@ class SessionStore:
         Raises:
             ValueError: If plan_data is invalid
         """
-        with self._lock:
+        async with self._lock:
             session = self._sessions.get(session_id)
             if not session:
                 logger.debug(
@@ -531,7 +531,7 @@ class SessionStore:
             )
             return True
 
-    def list_plans(self, session_id: str) -> list[str]:
+    async def list_plans(self, session_id: str) -> list[str]:
         """
         List all plan IDs in a session.
 
@@ -541,14 +541,14 @@ class SessionStore:
         Returns:
             List of plan IDs
         """
-        with self._lock:
+        async with self._lock:
             session = self._sessions.get(session_id)
             if not session:
                 return []
 
             return list(session.plans.keys())
 
-    def delete_plan(self, session_id: str, plan_id: str) -> bool:
+    async def delete_plan(self, session_id: str, plan_id: str) -> bool:
         """
         Delete a plan from the session.
 
@@ -559,7 +559,7 @@ class SessionStore:
         Returns:
             True if plan was found and deleted, False otherwise
         """
-        with self._lock:
+        async with self._lock:
             session = self._sessions.get(session_id)
             if not session:
                 return False
@@ -588,7 +588,7 @@ class SessionStore:
             )
             return True
 
-    def set_active_plan(self, session_id: str, plan_id: str | None) -> bool:
+    async def set_active_plan(self, session_id: str, plan_id: str | None) -> bool:
         """
         Set the active plan for a session.
 
@@ -599,7 +599,7 @@ class SessionStore:
         Returns:
             True if session was found and updated, False otherwise
         """
-        with self._lock:
+        async with self._lock:
             session = self._sessions.get(session_id)
             if not session:
                 return False
@@ -633,7 +633,7 @@ class SessionStore:
             )
             return True
 
-    def get_active_plan(self, session_id: str) -> JsonDict | None:
+    async def get_active_plan(self, session_id: str) -> JsonDict | None:
         """
         Get the active plan for a session.
 
@@ -643,7 +643,7 @@ class SessionStore:
         Returns:
             Active plan data or None if no active plan
         """
-        with self._lock:
+        async with self._lock:
             session = self._sessions.get(session_id)
             if not session or not session.active_plan_id:
                 return None
@@ -673,10 +673,10 @@ class SessionStore:
 
 # Global singleton instance
 _session_store: SessionStore | None = None
-_store_lock = Lock()
+_store_lock = asyncio.Lock()
 
 
-def get_session_store() -> SessionStore:
+async def get_session_store() -> SessionStore:
     """
     Get the global singleton SessionStore instance.
 
@@ -690,7 +690,7 @@ def get_session_store() -> SessionStore:
         return _session_store
 
     # Acquire lock for initialization
-    with _store_lock:
+    async with _store_lock:
         # Double-check after acquiring lock
         if _session_store is None:
             _session_store = SessionStore()
@@ -704,7 +704,7 @@ def get_session_store() -> SessionStore:
         return _session_store
 
 
-def reset_session_store() -> None:
+async def reset_session_store() -> None:
     """
     Reset the global session store (primarily for testing).
 
@@ -714,7 +714,7 @@ def reset_session_store() -> None:
     """
     global _session_store
 
-    with _store_lock:
+    async with _store_lock:
         _session_store = None
         logger.warning(
             "Reset global SessionStore singleton",
