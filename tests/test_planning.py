@@ -734,8 +734,9 @@ class TestPlanSerialization:
 
     def test_plan_step_to_json(self) -> None:
         """Test serializing a step to JSON."""
-        import attr
         import json
+
+        import attr
 
         step = PlanStep(
             step_id="step_1",

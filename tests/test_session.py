@@ -229,10 +229,9 @@ async def test_concurrent_session_creation() -> None:
     store = SessionStore()
 
     # Create 10 sessions concurrently
-    session_ids = await asyncio.gather(*[
-        store.get_or_create(fake.uuid4(), f"/tmp/workspace_{i}")
-        for i in range(10)
-    ])
+    session_ids = await asyncio.gather(
+        *[store.get_or_create(fake.uuid4(), f"/tmp/workspace_{i}") for i in range(10)]
+    )
 
     # All sessions should be created
     assert len(session_ids) == 10
@@ -256,22 +255,23 @@ async def test_concurrent_get_or_create_same_session() -> None:
     workspace_root = "/tmp/workspace"
 
     # Call get_or_create concurrently with the same session_id
-    sessions = await asyncio.gather(*[
-        store.get_or_create(session_id, workspace_root)
-        for _ in range(10)
-    ])
+    sessions = await asyncio.gather(
+        *[store.get_or_create(session_id, workspace_root) for _ in range(10)]
+    )
 
     # All should return the same session object
     assert len(sessions) == 10
-    
+
     # All sessions should have the same session_id
     for session in sessions:
         assert session.session_id == session_id
-    
+
     # All should have the same created_at (only one session was created)
     created_at_values = [s.created_at for s in sessions]
-    assert len(set(created_at_values)) == 1, "All concurrent calls should get the same session instance"
-    
+    assert (
+        len(set(created_at_values)) == 1
+    ), "All concurrent calls should get the same session instance"
+
     # Verify only one session exists in the store
     all_sessions = await store.list_sessions()
     assert len(all_sessions) == 1
@@ -290,15 +290,11 @@ async def test_concurrent_approval_operations() -> None:
 
     # Add multiple pending approvals concurrently
     tool_call_ids = [fake.uuid4() for _ in range(10)]
-    requests = [
-        {"tool_name": f"tool_{i}", "arguments": {}}
-        for i in range(10)
-    ]
+    requests = [{"tool_name": f"tool_{i}", "arguments": {}} for i in range(10)]
 
-    await asyncio.gather(*[
-        store.add_pending_approval(session_id, tool_call_ids[i], requests[i])
-        for i in range(10)
-    ])
+    await asyncio.gather(
+        *[store.add_pending_approval(session_id, tool_call_ids[i], requests[i]) for i in range(10)]
+    )
 
     # Verify all approvals were added
     session = await store.get(session_id)
@@ -306,10 +302,12 @@ async def test_concurrent_approval_operations() -> None:
     assert len(session.pending_approvals) == 10
 
     # Resolve all approvals concurrently
-    await asyncio.gather(*[
-        store.resolve_approval(session_id, tool_call_id, {"success": True})
-        for tool_call_id in tool_call_ids
-    ])
+    await asyncio.gather(
+        *[
+            store.resolve_approval(session_id, tool_call_id, {"success": True})
+            for tool_call_id in tool_call_ids
+        ]
+    )
 
     # Verify all approvals were resolved
     session = await store.get(session_id)
@@ -537,10 +535,7 @@ async def test_concurrent_singleton_initialization() -> None:
     await reset_session_store()
 
     # Get singleton concurrently
-    stores = await asyncio.gather(*[
-        get_session_store()
-        for _ in range(10)
-    ])
+    stores = await asyncio.gather(*[get_session_store() for _ in range(10)])
 
     # All should be same instance
     first_store = stores[0]
@@ -595,6 +590,7 @@ async def test_session_plans_ordered_multidict(session_store: SessionStore) -> N
 async def test_update_plan_logs_differences(session_store: SessionStore, caplog) -> None:
     """Test that update_plan logs differences using DeepDiff."""
     import logging
+
     from backend.app.planning import plan_to_dict
 
     # Set log level to INFO to capture the log messages

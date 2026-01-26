@@ -20,7 +20,7 @@ import attr
 from filelock import FileLock
 from more_itertools import chunked
 from rich.console import Console
-from rich.progress import Progress, SpinnerColumn, TextColumn, BarColumn
+from rich.progress import BarColumn, Progress, SpinnerColumn, TextColumn
 
 from backend.app.config import DEFAULT_MAX_SEARCH_MATCHES
 from backend.app.deps import CodingDependencies
@@ -588,7 +588,7 @@ async def search_files(
             # Collect files for progress tracking
             # Note: This loads all file paths into memory but provides better UX
             file_list = list(file_paths)
-            
+
             with Progress(
                 SpinnerColumn(),
                 TextColumn("[progress.description]{task.description}"),
@@ -600,7 +600,7 @@ async def search_files(
                     f"Searching for '{pattern}'",
                     total=len(file_list),
                 )
-                
+
                 for batch in chunked(file_list, _FILE_BATCH_SIZE):
                     for file_path in batch:
                         # Early termination when max reached

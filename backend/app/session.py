@@ -60,11 +60,11 @@ class Session:
     def list_plans_ordered(self) -> list[tuple[str, Plan]]:
         """
         Return plans in insertion order.
-        
+
         The OMD (OrderedMultiDict) preserves insertion order, ensuring
         deterministic iteration which is important for plan execution order
         and debugging.
-        
+
         Returns:
             List of (plan_id, plan) tuples in insertion order
         """
@@ -197,7 +197,9 @@ class SessionStore:
                 },
             )
 
-    async def add_pending_approval(self, session_id: str, tool_call_id: str, request: dict) -> None:
+    async def add_pending_approval(
+        self, session_id: str, tool_call_id: str, request: dict[str, Any]
+    ) -> None:
         """
         Add a pending approval request to the session.
 
@@ -395,9 +397,10 @@ class SessionStore:
         """
         try:
             # Convert nested step dicts to PlanStep objects if needed
-            from backend.app.planning import PlanStep, PlanStatus, StepAction
             from glom import glom
-            
+
+            from backend.app.planning import PlanStatus, PlanStep, StepAction
+
             steps_data = glom(plan_data, "steps", default=[])
             steps = []
             for step_data in steps_data:
@@ -413,12 +416,12 @@ class SessionStore:
                     steps.append(PlanStep(**step_data))
                 else:
                     steps.append(step_data)
-            
+
             # Convert status string to enum if needed
             status = glom(plan_data, "status", default=None)
             if isinstance(status, str):
                 plan_data = {**plan_data, "status": PlanStatus(status)}
-            
+
             # Create the plan with converted steps
             validated_plan = Plan(**{**plan_data, "steps": steps})
         except (TypeError, ValueError, KeyError) as e:
