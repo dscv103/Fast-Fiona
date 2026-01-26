@@ -9,8 +9,12 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import attr
+
+if TYPE_CHECKING:
+    from backend.app.config import AppConfig
 
 logger = logging.getLogger(__name__)
 
@@ -34,13 +38,15 @@ class CodingDependencies:
 
     Attributes:
         workspace_root: The root directory for the coding workspace
+        config: Application configuration (default: AppConfig with default values)
         allowed_commands: List of allowed shell commands
         denied_patterns: List of denied command patterns
-        max_file_size_bytes: Maximum file size to read (default: 10MB)
+        max_file_size_bytes: Maximum file size to read (default: from config)
         session_id: Current session ID
     """
 
     workspace_root: Path = attr.field(validator=_validate_workspace_root)
+    config: AppConfig = attr.field()
     allowed_commands: list[str] = attr.field(
         factory=lambda: [
             "pytest",
@@ -75,8 +81,19 @@ class CodingDependencies:
             "curl | sh",
         ]
     )
-    max_file_size_bytes: int = attr.field(default=10 * 1024 * 1024)  # 10MB
     session_id: str = attr.field(default="default")
+
+    @config.default
+    def _default_config(self) -> AppConfig:
+        """Create default AppConfig."""
+        from backend.app.config import AppConfig
+
+        return AppConfig()
+
+    @property
+    def max_file_size_bytes(self) -> int:
+        """Maximum file size in bytes (delegated to config)."""
+        return self.config.max_file_size_bytes
 
     def resolve_safe_path(self, relative_path: str) -> Path:
         """

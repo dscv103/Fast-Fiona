@@ -149,12 +149,16 @@ def test_custom_denied_patterns(tmp_workspace: Path) -> None:
 
 
 def test_custom_max_file_size(tmp_workspace: Path) -> None:
-    """Test customizing max file size."""
+    """Test customizing max file size via config."""
+    from backend.app.config import AppConfig
+
     max_size = 5 * 1024 * 1024  # 5MB
+    custom_config = AppConfig(max_file_size_bytes=max_size)
     deps = CodingDependencies(
         workspace_root=tmp_workspace,
         session_id=fake.uuid4(),
-        max_file_size_bytes=max_size,
+        config=custom_config,
     )
 
     assert deps.max_file_size_bytes == max_size
+    assert deps.config.max_file_size_bytes == max_size

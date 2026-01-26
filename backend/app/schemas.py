@@ -74,11 +74,6 @@ class Failure[E]:
 type Result[T, E] = Success[T] | Failure[E]
 
 
-# Constants for default limits
-DEFAULT_MAX_SEARCH_MATCHES = 100
-DEFAULT_MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024  # 10 MB
-
-
 class ExecutionMode(str, Enum):
     """
     Execution mode for agent requests.
@@ -182,7 +177,7 @@ class FsSearchArgs(BaseModel):
     pattern: str
     directory: str = "."
     file_glob: str = "**/*"
-    max_matches: int = DEFAULT_MAX_SEARCH_MATCHES
+    max_matches: int = 100
 
 
 class ShellRunArgs(BaseModel):

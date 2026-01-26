@@ -16,10 +16,10 @@ from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from glom import glom
 
+from backend.app.config import AppConfig
 from backend.app.deps import CodingDependencies
 from backend.app.planning import Plan, PlanStatus, PlanStep, StepAction
 from backend.app.schemas import (
-    DEFAULT_MAX_SEARCH_MATCHES,
     AgentRunDeferred,
     AgentRunFinal,
     AgentRunPlan,
@@ -38,6 +38,9 @@ logging.basicConfig(
     format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
 )
 logger = logging.getLogger(__name__)
+
+# Application configuration
+_app_config = AppConfig()
 
 # Create FastAPI app
 app = FastAPI(
@@ -142,7 +145,7 @@ async def execute_tool_call(
             args["pattern"],
             glom(args, "directory", default="."),
             glom(args, "file_glob", default="**/*"),
-            glom(args, "max_matches", default=DEFAULT_MAX_SEARCH_MATCHES),
+            glom(args, "max_matches", default=deps.config.max_search_matches),
         )
         return {"success": True, "matches": matches}
 
@@ -182,7 +185,7 @@ async def execute_tool_call(
         result = await shell.execute_shell(
             deps,
             command,
-            glom(args, "timeout_sec", default=900),
+            glom(args, "timeout_sec", default=deps.config.default_shell_timeout_sec),
             glom(args, "cwd", default="."),
             glom(args, "allow_network", default=False),
         )
