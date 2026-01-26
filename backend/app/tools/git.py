@@ -128,43 +128,81 @@ class GitStatus:
 
 def _parse_porcelain_status(output: str) -> tuple[list[str], list[str], list[str]]:
     """
-    Parse git status --porcelain output.
+    Parse git status --porcelain=v1 output.
 
-    Format:
-    XY PATH
-    Where X = index status, Y = working tree status
+    Format: XY filename
+    - X: index status (staged changes)
+    - Y: worktree status (unstaged changes)
+    - Space at position 2 separates status from filename
+
+    Status codes:
+    - ' ' = unmodified
+    - M = modified
+    - A = added
+    - D = deleted
+    - R = renamed (format: "R  old.py -> new.py")
+    - C = copied
+    - U = unmerged
+    - ? = untracked (always "??")
+
+    Special cases:
+    - Renamed: "R  old -> new" (uses new path)
+    - Copied: "C  orig -> copy" (uses copy path)
+    - Both modified: "MM file" (appears in both staged and changed)
+
+    Limitations:
+    - Unmerged files (UU, AA, DD) are classified as changed, not specially handled
 
     Args:
         output: Output from git status --porcelain
 
     Returns:
         Tuple of (staged, changed, untracked) file lists
-    """
-    staged = []
-    changed = []
-    untracked = []
 
-    for line in output.splitlines():
+    Raises:
+        ValueError: If output format is invalid (missing space at position 2)
+    """
+    staged: list[str] = []
+    changed: list[str] = []
+    untracked: list[str] = []
+
+    for line_num, line in enumerate(output.splitlines(), start=1):
         if not line or not line.strip():
             continue
 
-        # Porcelain format: "XY filename"
-        if len(line) < 3:
+        # Validate minimum line length (XY + space + at least 1 char filename)
+        if len(line) < 4:
+            logger.warning(f"Skipping malformed status line {line_num}: {line!r} (too short)")
             continue
+
+        # Validate format: position 2 must be a space
+        if line[2] != " ":
+            raise ValueError(
+                f"Invalid git status format at line {line_num}: "
+                f"expected space at position 2, got {line[2]!r} in {line!r}"
+            )
 
         index_status = line[0]
         worktree_status = line[1]
-        filepath = line[3:]  # Skip status chars and space
+        filepath = line[3:]
 
-        # Untracked files
-        if line.startswith("??"):
+        # Handle renamed/copied files: "R  old.py -> new.py" or "C  orig -> copy"
+        if index_status in ("R", "C") or worktree_status in ("R", "C"):
+            if " -> " in filepath:
+                # Use the new/destination path
+                filepath = filepath.split(" -> ", 1)[1]
+
+        # Classify by status
+        if index_status == "?" and worktree_status == "?":
+            # Untracked files (always "??")
             untracked.append(filepath)
-        # Staged changes (index has changes)
-        elif index_status != " " and index_status != "?":
-            staged.append(filepath)
-        # Working tree changes (unstaged)
-        elif worktree_status != " " and worktree_status != "?":
-            changed.append(filepath)
+        else:
+            # Staged changes (index has modifications)
+            if index_status not in (" ", "?"):
+                staged.append(filepath)
+            # Working tree changes (unstaged modifications)
+            if worktree_status not in (" ", "?"):
+                changed.append(filepath)
 
     return staged, changed, untracked
 

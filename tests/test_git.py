@@ -7,8 +7,187 @@ from faker import Faker
 
 from backend.app.deps import CodingDependencies
 from backend.app.tools import fs, git
+from backend.app.tools.git import _parse_porcelain_status
 
 fake = Faker()
+
+
+# Tests for _parse_porcelain_status helper function
+
+
+class TestParsePorcelainStatus:
+    """Unit tests for _parse_porcelain_status helper function."""
+
+    def test_parse_status_empty_output(self) -> None:
+        """Test parsing empty output."""
+        staged, changed, untracked = _parse_porcelain_status("")
+        assert staged == []
+        assert changed == []
+        assert untracked == []
+
+    def test_parse_status_whitespace_only(self) -> None:
+        """Test parsing whitespace-only output."""
+        staged, changed, untracked = _parse_porcelain_status("   \n\n  ")
+        assert staged == []
+        assert changed == []
+        assert untracked == []
+
+    def test_parse_status_modified_staged(self) -> None:
+        """Test parsing staged modified file."""
+        output = "M  modified_and_staged.py"
+        staged, changed, untracked = _parse_porcelain_status(output)
+        assert "modified_and_staged.py" in staged
+        assert changed == []
+        assert untracked == []
+
+    def test_parse_status_modified_unstaged(self) -> None:
+        """Test parsing unstaged modified file."""
+        output = " M modified_not_staged.py"
+        staged, changed, untracked = _parse_porcelain_status(output)
+        assert staged == []
+        assert "modified_not_staged.py" in changed
+        assert untracked == []
+
+    def test_parse_status_modified_both(self) -> None:
+        """Test parsing file modified in both index and worktree."""
+        output = "MM modified_both.py"
+        staged, changed, untracked = _parse_porcelain_status(output)
+        assert "modified_both.py" in staged
+        assert "modified_both.py" in changed
+        assert untracked == []
+
+    def test_parse_status_added_staged(self) -> None:
+        """Test parsing staged added file."""
+        output = "A  added.py"
+        staged, changed, untracked = _parse_porcelain_status(output)
+        assert "added.py" in staged
+        assert changed == []
+        assert untracked == []
+
+    def test_parse_status_added_modified(self) -> None:
+        """Test parsing added file with worktree modifications."""
+        output = "AM added_then_modified.py"
+        staged, changed, untracked = _parse_porcelain_status(output)
+        assert "added_then_modified.py" in staged
+        assert "added_then_modified.py" in changed
+        assert untracked == []
+
+    def test_parse_status_deleted_staged(self) -> None:
+        """Test parsing staged deleted file."""
+        output = "D  deleted.py"
+        staged, changed, untracked = _parse_porcelain_status(output)
+        assert "deleted.py" in staged
+        assert changed == []
+        assert untracked == []
+
+    def test_parse_status_deleted_unstaged(self) -> None:
+        """Test parsing unstaged deleted file."""
+        output = " D deleted_worktree.py"
+        staged, changed, untracked = _parse_porcelain_status(output)
+        assert staged == []
+        assert "deleted_worktree.py" in changed
+        assert untracked == []
+
+    def test_parse_status_untracked(self) -> None:
+        """Test parsing untracked file."""
+        output = "?? untracked.py"
+        staged, changed, untracked = _parse_porcelain_status(output)
+        assert staged == []
+        assert changed == []
+        assert "untracked.py" in untracked
+
+    def test_parse_status_untracked_directory(self) -> None:
+        """Test parsing untracked directory."""
+        output = "?? untracked_dir/"
+        staged, changed, untracked = _parse_porcelain_status(output)
+        assert staged == []
+        assert changed == []
+        assert "untracked_dir/" in untracked
+
+    def test_parse_status_renamed_file(self) -> None:
+        """Test parsing renamed file uses new path."""
+        output = "R  old.py -> new.py"
+        staged, changed, untracked = _parse_porcelain_status(output)
+        assert "new.py" in staged
+        assert "old.py" not in staged
+        assert changed == []
+        assert untracked == []
+
+    def test_parse_status_renamed_with_worktree_changes(self) -> None:
+        """Test parsing renamed file with additional worktree changes."""
+        output = "RM old.py -> new.py"
+        staged, changed, untracked = _parse_porcelain_status(output)
+        assert "new.py" in staged
+        assert "new.py" in changed
+        assert untracked == []
+
+    def test_parse_status_copied_file(self) -> None:
+        """Test parsing copied file uses copy path."""
+        output = "C  original.py -> copy.py"
+        staged, changed, untracked = _parse_porcelain_status(output)
+        assert "copy.py" in staged
+        assert "original.py" not in staged
+        assert changed == []
+        assert untracked == []
+
+    def test_parse_status_multiple_files(self) -> None:
+        """Test parsing multiple files."""
+        output = "M  staged.py\n M changed.py\n?? untracked.py"
+        staged, changed, untracked = _parse_porcelain_status(output)
+        assert "staged.py" in staged
+        assert "changed.py" in changed
+        assert "untracked.py" in untracked
+
+    def test_parse_status_file_with_spaces(self) -> None:
+        """Test parsing file path with spaces."""
+        output = "M  path with spaces/file name.py"
+        staged, changed, untracked = _parse_porcelain_status(output)
+        assert "path with spaces/file name.py" in staged
+
+    def test_parse_status_file_with_arrow_in_name(self) -> None:
+        """Test parsing non-rename file with arrow in filename."""
+        # Only renamed/copied files should split on " -> "
+        output = "M  not -> a -> rename.py"
+        staged, changed, untracked = _parse_porcelain_status(output)
+        assert "not -> a -> rename.py" in staged
+
+    def test_parse_status_malformed_line_too_short(self) -> None:
+        """Test that lines too short are skipped with warning."""
+        # Line too short (less than 4 chars) - should be skipped
+        output = "M\n M normal.py"
+        staged, changed, untracked = _parse_porcelain_status(output)
+        assert "normal.py" in changed
+        assert len(staged) == 0  # Short line was skipped
+
+    def test_parse_status_malformed_missing_space(self) -> None:
+        """Test that missing space at position 2 raises ValueError."""
+        # Missing space at position 2 (invalid format)
+        output = "M_modified.py"
+        with pytest.raises(ValueError, match="expected space at position 2"):
+            _parse_porcelain_status(output)
+
+    def test_parse_status_malformed_no_space_separator(self) -> None:
+        """Test malformed line without proper format raises error."""
+        output = "MMmodified.py"  # Missing space at position 2
+        with pytest.raises(ValueError, match="expected space at position 2"):
+            _parse_porcelain_status(output)
+
+    def test_parse_status_unmerged_both_modified(self) -> None:
+        """Test parsing unmerged file (both modified) is classified as changed."""
+        output = "UU unmerged.py"
+        staged, changed, untracked = _parse_porcelain_status(output)
+        # UU means both index and worktree have unmerged changes
+        assert "unmerged.py" in staged
+        assert "unmerged.py" in changed
+        assert untracked == []
+
+    def test_parse_status_blank_lines_ignored(self) -> None:
+        """Test that blank lines between entries are ignored."""
+        output = "M  file1.py\n\n M file2.py\n  \nM  file3.py"
+        staged, changed, untracked = _parse_porcelain_status(output)
+        assert "file1.py" in staged
+        assert "file2.py" in changed
+        assert "file3.py" in staged
 
 
 @pytest.fixture
