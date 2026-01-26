@@ -75,6 +75,48 @@ def _get_safe_env() -> dict[str, str]:
     return {k: v for k, v in os.environ.items() if k in SAFE_ENV_VARS}
 
 
+# Patterns for sanitizing sensitive data in commands before logging
+# These patterns redact common authentication tokens, API keys, and passwords
+_REDACTED = r"\1***REDACTED***"
+_SENSITIVE_PATTERNS = [
+    # Bearer tokens (e.g., "Authorization: Bearer sk-xxx")
+    (re.compile(r"(bearer\s+)[\w\-_.]+", re.IGNORECASE), _REDACTED),
+    # Token headers (e.g., "-H 'X-Token: xxx'")
+    (re.compile(r"(['\"]?[\w-]*token['\"]?\s*[:=]\s*['\"]?)[\w\-_.]+", re.IGNORECASE), _REDACTED),
+    # API key parameters (e.g., "api_key=xxx")
+    (re.compile(r"(['\"]?api[_-]?key['\"]?\s*[:=]\s*['\"]?)[\w\-_.]+", re.IGNORECASE), _REDACTED),
+    # Password parameters (e.g., "password=xxx")
+    (re.compile(r"(['\"]?password['\"]?\s*[:=]\s*['\"]?)[\w\-_.]+", re.IGNORECASE), _REDACTED),
+    # Secret parameters (e.g., "secret=xxx")
+    (re.compile(r"(['\"]?secret['\"]?\s*[:=]\s*['\"]?)[\w\-_.]+", re.IGNORECASE), _REDACTED),
+    # AWS access keys (e.g., "AKIA...")
+    (re.compile(r"\b(AKIA[0-9A-Z]{16})\b"), "***REDACTED_AWS_KEY***"),
+]
+
+
+def _sanitize_command_for_logging(command: str) -> str:
+    """
+    Sanitize a command by redacting sensitive information before logging.
+
+    This function redacts common patterns for:
+    - Bearer tokens
+    - API keys
+    - Passwords
+    - Secrets
+    - AWS access keys
+
+    Args:
+        command: The command string to sanitize
+
+    Returns:
+        Sanitized command with sensitive values replaced by ***REDACTED***
+    """
+    sanitized = command
+    for pattern, replacement in _SENSITIVE_PATTERNS:
+        sanitized = pattern.sub(replacement, sanitized)
+    return sanitized
+
+
 def _contains_shell_metacharacters(command: str) -> bool:
     """
     Check if command contains shell metacharacters.
@@ -111,6 +153,9 @@ def is_command_allowed(deps: CodingDependencies, command: str) -> bool:
     Returns:
         True if command is allowed, False otherwise
     """
+    # Sanitize command for logging to prevent leaking secrets
+    sanitized_command = _sanitize_command_for_logging(command)
+
     # Block shell metacharacters to prevent command chaining/injection
     if _contains_shell_metacharacters(command):
         logger.warning(
@@ -118,7 +163,7 @@ def is_command_allowed(deps: CodingDependencies, command: str) -> bool:
             extra={
                 "session_id": deps.session_id,
                 "tool_name": "execute_shell",
-                "command": command,
+                "command": sanitized_command,
                 "reason": "shell_metacharacters",
             },
         )
@@ -132,7 +177,7 @@ def is_command_allowed(deps: CodingDependencies, command: str) -> bool:
                 extra={
                     "session_id": deps.session_id,
                     "tool_name": "execute_shell",
-                    "command": command,
+                    "command": sanitized_command,
                     "reason": "denied_pattern",
                     "pattern": pattern,
                 },
@@ -152,7 +197,7 @@ def is_command_allowed(deps: CodingDependencies, command: str) -> bool:
             extra={
                 "session_id": deps.session_id,
                 "tool_name": "execute_shell",
-                "command": command,
+                "command": sanitized_command,
                 "reason": "parse_error",
             },
         )
@@ -168,7 +213,7 @@ def is_command_allowed(deps: CodingDependencies, command: str) -> bool:
         extra={
             "session_id": deps.session_id,
             "tool_name": "execute_shell",
-            "command": command,
+            "command": sanitized_command,
             "reason": "not_allowed",
             "base_command": base_command,
         },
@@ -270,12 +315,15 @@ async def execute_shell(
     if not safe_cwd.is_dir():
         raise ValueError(f"Working directory is not a directory: {cwd}")
 
+    # Sanitize command for logging to prevent leaking secrets
+    sanitized_command = _sanitize_command_for_logging(command)
+
     logger.info(
         "Executing shell command",
         extra={
             "session_id": deps.session_id,
             "tool_name": "execute_shell",
-            "command": command,
+            "command": sanitized_command,
             "cwd": cwd,
             "timeout_sec": timeout_sec,
             "allow_network": allow_network,
@@ -307,7 +355,7 @@ async def execute_shell(
             extra={
                 "session_id": deps.session_id,
                 "tool_name": "execute_shell",
-                "command": command,
+                "command": sanitized_command,
                 "timeout_sec": timeout_sec,
             },
         )
@@ -322,7 +370,7 @@ async def execute_shell(
             extra={
                 "session_id": deps.session_id,
                 "tool_name": "execute_shell",
-                "command": command,
+                "command": sanitized_command,
                 "error": str(e),
             },
         )
@@ -335,7 +383,7 @@ async def execute_shell(
         extra={
             "session_id": deps.session_id,
             "tool_name": "execute_shell",
-            "command": command,
+            "command": sanitized_command,
             "exit_code": exit_code,
         },
     )

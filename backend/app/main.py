@@ -539,7 +539,7 @@ async def run_agent(
         logger.error(
             "Validation error",
             extra={
-                "session_id": request.session_id if "request" in dir() else None,
+                "session_id": request.session_id,
                 "operation": "run_agent",
                 "error": str(e),
             },
@@ -549,7 +549,7 @@ async def run_agent(
         logger.error(
             "Permission error",
             extra={
-                "session_id": request.session_id if "request" in dir() else None,
+                "session_id": request.session_id,
                 "operation": "run_agent",
                 "error": str(e),
             },
@@ -559,7 +559,7 @@ async def run_agent(
         logger.exception(
             "Unexpected error in run_agent",
             extra={
-                "session_id": request.session_id if "request" in dir() else None,
+                "session_id": request.session_id,
                 "operation": "run_agent",
             },
         )

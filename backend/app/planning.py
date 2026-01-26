@@ -403,7 +403,9 @@ class Plan(BaseModel):
                     "plan_id": self.plan_id,
                     "session_id": self.session_id,
                     "step_id": step_id,
-                    "kwargs": kwargs,
+                    # Log only the keys being updated, not the values, to prevent
+                    # leaking sensitive data like commands or content
+                    "updated_fields": list(kwargs.keys()),
                 },
             )
             return False
