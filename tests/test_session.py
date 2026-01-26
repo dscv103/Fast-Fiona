@@ -300,6 +300,7 @@ async def test_store_plan(session_store: SessionStore) -> None:
     # Create plan data
     plan = Plan(
         plan_id=plan_id,
+        session_id=session_id,
         title="Test Plan",
         description="A test plan",
         steps=[],
@@ -338,6 +339,7 @@ async def test_update_plan(session_store: SessionStore) -> None:
     await session_store.get_or_create(session_id, workspace_root)
     plan = Plan(
         plan_id=plan_id,
+        session_id=session_id,
         title="Original Title",
         description="Original description",
         steps=[],
@@ -371,6 +373,7 @@ async def test_list_plans(session_store: SessionStore) -> None:
     for plan_id in plan_ids:
         plan = Plan(
             plan_id=plan_id,
+            session_id=session_id,
             title=f"Plan {plan_id}",
             description="Test plan",
             steps=[],
@@ -396,6 +399,7 @@ async def test_delete_plan(session_store: SessionStore) -> None:
     await session_store.get_or_create(session_id, workspace_root)
     plan = Plan(
         plan_id=plan_id,
+        session_id=session_id,
         title="Test Plan",
         description="Test",
         steps=[],
@@ -424,6 +428,7 @@ async def test_set_active_plan(session_store: SessionStore) -> None:
     await session_store.get_or_create(session_id, workspace_root)
     plan = Plan(
         plan_id=plan_id,
+        session_id=session_id,
         title="Test Plan",
         description="Test",
         steps=[],
@@ -454,6 +459,7 @@ async def test_get_active_plan(session_store: SessionStore) -> None:
     await session_store.get_or_create(session_id, workspace_root)
     plan = Plan(
         plan_id=plan_id,
+        session_id=session_id,
         title="Active Plan",
         description="Test",
         steps=[],
