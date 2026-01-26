@@ -19,13 +19,13 @@ import anyio
 import attr
 from filelock import FileLock
 
+from backend.app.config import DEFAULT_MAX_SEARCH_MATCHES
 from backend.app.deps import CodingDependencies
 
 logger = logging.getLogger(__name__)
 
-# Constants for default limits
-DEFAULT_MAX_SEARCH_MATCHES = 100
-MAX_SEARCH_MATCHES_LIMIT = 10000  # Hard limit to prevent resource exhaustion
+# Hard limit to prevent resource exhaustion
+MAX_SEARCH_MATCHES_LIMIT = 10000
 
 # Type variable for async retry decorator
 T = TypeVar("T")

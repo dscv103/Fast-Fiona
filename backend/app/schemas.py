@@ -13,6 +13,11 @@ from typing import Any, Literal, Self
 import attr
 from pydantic import BaseModel, Field, model_validator
 
+from backend.app.config import (
+    DEFAULT_MAX_SEARCH_MATCHES,
+    DEFAULT_SHELL_TIMEOUT_SEC,
+)
+
 # Result type pattern for typed error handling
 # -----------------------------------------------------------------------------
 # These types provide a standardized way to handle success/failure cases
@@ -72,11 +77,6 @@ class Failure[E]:
 # Type alias for Result[T, E] = Success[T] | Failure[E]
 # Usage: Result[str, str] means Success[str] | Failure[str]
 type Result[T, E] = Success[T] | Failure[E]
-
-
-# Constants for default limits
-DEFAULT_MAX_SEARCH_MATCHES = 100
-DEFAULT_MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024  # 10 MB
 
 
 class ExecutionMode(str, Enum):
@@ -189,7 +189,7 @@ class ShellRunArgs(BaseModel):
     """Arguments for running a shell command."""
 
     command: str
-    timeout_sec: int = 900
+    timeout_sec: int = DEFAULT_SHELL_TIMEOUT_SEC
     cwd: str = "."
     allow_network: bool = False
 

@@ -62,11 +62,14 @@ async def test_read_file_size_limit(
     tmp_workspace: Path,
 ) -> None:
     """Test that files exceeding size limit are rejected."""
-    # Set a small max file size
+    from backend.app.config import AppConfig
+
+    # Set a small max file size via config
+    small_config = AppConfig(max_file_size_bytes=100)
     coding_deps = CodingDependencies(
         workspace_root=tmp_workspace,
         session_id=fake.uuid4(),
-        max_file_size_bytes=100,  # 100 bytes
+        config=small_config,
     )
 
     # Create a large file
@@ -872,11 +875,14 @@ async def test_file_too_large_not_retried(
     """Test that file too large error is not retried (permanent error)."""
     import time
 
-    # Set a small max file size
+    from backend.app.config import AppConfig
+
+    # Set a small max file size via config
+    small_config = AppConfig(max_file_size_bytes=100)
     coding_deps = CodingDependencies(
         workspace_root=tmp_workspace,
         session_id=fake.uuid4(),
-        max_file_size_bytes=100,  # 100 bytes
+        config=small_config,
     )
 
     # Create a large file
