@@ -398,6 +398,187 @@ class TestPlan:
         success = plan.update_step("nonexistent", description="Should fail")
         assert success is False
 
+    def test_plan_invalid_dependency(self) -> None:
+        """Test that plan with invalid dependency raises ValueError."""
+        with pytest.raises(ValueError, match="invalid dependency 'step-999'"):
+            Plan(
+                plan_id=fake.uuid4(),
+                session_id=fake.uuid4(),
+                title="Test Plan",
+                steps=[
+                    PlanStep(
+                        step_id="step-1",
+                        action=StepAction.create_file,
+                        description="Create file",
+                    ),
+                    PlanStep(
+                        step_id="step-2",
+                        action=StepAction.modify_file,
+                        description="Modify file",
+                        depends_on=["step-999"],  # Invalid!
+                    ),
+                ],
+            )
+
+    def test_plan_circular_dependency(self) -> None:
+        """Test that plan with circular dependencies raises ValueError."""
+        with pytest.raises(ValueError, match="Cycle detected"):
+            Plan(
+                plan_id=fake.uuid4(),
+                session_id=fake.uuid4(),
+                title="Test Plan",
+                steps=[
+                    PlanStep(
+                        step_id="step-1",
+                        action=StepAction.create_file,
+                        description="Create file",
+                        depends_on=["step-2"],
+                    ),
+                    PlanStep(
+                        step_id="step-2",
+                        action=StepAction.modify_file,
+                        description="Modify file",
+                        depends_on=["step-1"],  # Circular!
+                    ),
+                ],
+            )
+
+    def test_plan_circular_dependency_three_steps(self) -> None:
+        """Test that plan with three-step circular dependency raises ValueError."""
+        with pytest.raises(ValueError, match="Cycle detected"):
+            Plan(
+                plan_id=fake.uuid4(),
+                session_id=fake.uuid4(),
+                title="Test Plan",
+                steps=[
+                    PlanStep(
+                        step_id="step-1",
+                        action=StepAction.create_file,
+                        description="Create file",
+                        depends_on=["step-3"],  # Depends on step-3
+                    ),
+                    PlanStep(
+                        step_id="step-2",
+                        action=StepAction.modify_file,
+                        description="Modify file",
+                        depends_on=["step-1"],  # Depends on step-1
+                    ),
+                    PlanStep(
+                        step_id="step-3",
+                        action=StepAction.validate,
+                        description="Validate",
+                        depends_on=["step-2"],  # Depends on step-2 -> cycle!
+                    ),
+                ],
+            )
+
+    def test_plan_valid_dependencies(self) -> None:
+        """Test that plan with valid dependencies constructs successfully."""
+        plan = Plan(
+            plan_id=fake.uuid4(),
+            session_id=fake.uuid4(),
+            title="Test Plan",
+            steps=[
+                PlanStep(
+                    step_id="step-1",
+                    action=StepAction.create_file,
+                    description="Create file",
+                ),
+                PlanStep(
+                    step_id="step-2",
+                    action=StepAction.modify_file,
+                    description="Modify file",
+                    depends_on=["step-1"],  # Valid dependency
+                ),
+                PlanStep(
+                    step_id="step-3",
+                    action=StepAction.run_tests,
+                    description="Run tests",
+                    depends_on=["step-1", "step-2"],  # Valid dependencies
+                ),
+            ],
+        )
+        assert len(plan.steps) == 3
+        assert plan.steps[0].step_id == "step-1"
+        assert plan.steps[1].depends_on == ["step-1"]
+        assert plan.steps[2].depends_on == ["step-1", "step-2"]
+
+    def test_plan_complex_valid_dependencies(self) -> None:
+        """Test that plan with complex but valid dependency graph works."""
+        plan = Plan(
+            plan_id=fake.uuid4(),
+            session_id=fake.uuid4(),
+            title="Test Plan",
+            steps=[
+                PlanStep(step_id="step-1", action=StepAction.create_file, description="Step 1"),
+                PlanStep(step_id="step-2", action=StepAction.create_file, description="Step 2"),
+                PlanStep(
+                    step_id="step-3",
+                    action=StepAction.modify_file,
+                    description="Step 3",
+                    depends_on=["step-1"],
+                ),
+                PlanStep(
+                    step_id="step-4",
+                    action=StepAction.modify_file,
+                    description="Step 4",
+                    depends_on=["step-2"],
+                ),
+                PlanStep(
+                    step_id="step-5",
+                    action=StepAction.run_tests,
+                    description="Step 5",
+                    depends_on=["step-3", "step-4"],  # Diamond dependency
+                ),
+            ],
+        )
+        assert len(plan.steps) == 5
+
+    def test_plan_multiple_invalid_dependencies(self) -> None:
+        """Test that plan with multiple invalid dependencies raises ValueError."""
+        with pytest.raises(ValueError, match="invalid dependency"):
+            Plan(
+                plan_id=fake.uuid4(),
+                session_id=fake.uuid4(),
+                title="Test Plan",
+                steps=[
+                    PlanStep(
+                        step_id="step-1",
+                        action=StepAction.create_file,
+                        description="Create file",
+                        depends_on=["step-999", "step-888"],  # Multiple invalid!
+                    ),
+                ],
+            )
+
+    def test_plan_self_dependency(self) -> None:
+        """Test that plan with self-dependency raises ValueError (cycle)."""
+        with pytest.raises(ValueError, match="Cycle detected"):
+            Plan(
+                plan_id=fake.uuid4(),
+                session_id=fake.uuid4(),
+                title="Test Plan",
+                steps=[
+                    PlanStep(
+                        step_id="step-1",
+                        action=StepAction.create_file,
+                        description="Create file",
+                        depends_on=["step-1"],  # Self-dependency is a cycle!
+                    ),
+                ],
+            )
+
+    def test_plan_empty_steps_no_validation_error(self) -> None:
+        """Test that plan with no steps doesn't raise validation errors."""
+        plan = Plan(
+            plan_id=fake.uuid4(),
+            session_id=fake.uuid4(),
+            title="Test Plan",
+            steps=[],
+        )
+        assert len(plan.steps) == 0
+        assert plan.status == PlanStatus.pending
+
 
 class TestPlanEnums:
     """Tests for plan-related enums."""
@@ -495,6 +676,8 @@ class TestPlanSerialization:
 
     def test_plan_to_dict(self) -> None:
         """Test serializing a plan to dictionary."""
+        import attr
+
         plan = Plan(
             plan_id="plan_123",
             session_id="session_456",
@@ -510,7 +693,7 @@ class TestPlanSerialization:
             ],
         )
 
-        data = plan.model_dump()
+        data = attr.asdict(plan)
 
         assert data["plan_id"] == "plan_123"
         assert data["session_id"] == "session_456"
@@ -520,21 +703,25 @@ class TestPlanSerialization:
 
     def test_plan_from_dict(self) -> None:
         """Test deserializing a plan from dictionary."""
+        from datetime import datetime
+
         data = {
             "plan_id": "plan_123",
             "session_id": "session_456",
             "title": "Test Plan",
             "description": "A test plan",
             "steps": [
-                {
-                    "step_id": "step_1",
-                    "action": "create_file",
-                    "description": "Create file",
-                    "file_path": "test.py",
-                }
+                PlanStep(
+                    step_id="step_1",
+                    action=StepAction.create_file,
+                    description="Create file",
+                    file_path="test.py",
+                )
             ],
-            "status": "pending",
+            "status": PlanStatus.pending,
             "current_step_index": 0,
+            "created_at": datetime.now(),
+            "updated_at": datetime.now(),
         }
 
         plan = Plan(**data)
@@ -546,6 +733,9 @@ class TestPlanSerialization:
 
     def test_plan_step_to_json(self) -> None:
         """Test serializing a step to JSON."""
+        import attr
+        import json
+
         step = PlanStep(
             step_id="step_1",
             action=StepAction.run_tests,
@@ -553,7 +743,12 @@ class TestPlanSerialization:
             command="pytest -v",
         )
 
-        json_str = step.model_dump_json()
+        # Convert to dict, then to JSON
+        step_dict = attr.asdict(step)
+        # Convert enum to string for JSON serialization
+        step_dict["action"] = step_dict["action"].value
+        step_dict["status"] = step_dict["status"].value
+        json_str = json.dumps(step_dict)
 
         assert "step_1" in json_str
         assert "run_tests" in json_str

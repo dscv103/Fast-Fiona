@@ -7,7 +7,7 @@ import asyncio
 import pytest
 from faker import Faker
 
-from backend.app.planning import Plan, PlanStatus
+from backend.app.planning import Plan, PlanStatus, plan_to_dict
 from backend.app.session import SessionStore, get_session_store, reset_session_store
 
 fake = Faker()
@@ -338,7 +338,7 @@ async def test_store_plan(session_store: SessionStore) -> None:
     )
 
     # Store plan
-    await session_store.store_plan(session_id, plan_id, plan.model_dump())
+    await session_store.store_plan(session_id, plan_id, plan_to_dict(plan))
 
     # Verify
     plan_data = await session_store.get_plan(session_id, plan_id)
@@ -375,11 +375,11 @@ async def test_update_plan(session_store: SessionStore) -> None:
         steps=[],
         status=PlanStatus.pending,
     )
-    await session_store.store_plan(session_id, plan_id, plan.model_dump())
+    await session_store.store_plan(session_id, plan_id, plan_to_dict(plan))
 
     # Update plan
     plan.title = "Updated Title"
-    result = await session_store.update_plan(session_id, plan_id, plan.model_dump())
+    result = await session_store.update_plan(session_id, plan_id, plan_to_dict(plan))
 
     assert result is True
 
@@ -409,7 +409,7 @@ async def test_list_plans(session_store: SessionStore) -> None:
             steps=[],
             status=PlanStatus.pending,
         )
-        await session_store.store_plan(session_id, plan_id, plan.model_dump())
+        await session_store.store_plan(session_id, plan_id, plan_to_dict(plan))
 
     # List plans
     listed_ids = await session_store.list_plans(session_id)
@@ -435,7 +435,7 @@ async def test_delete_plan(session_store: SessionStore) -> None:
         steps=[],
         status=PlanStatus.pending,
     )
-    await session_store.store_plan(session_id, plan_id, plan.model_dump())
+    await session_store.store_plan(session_id, plan_id, plan_to_dict(plan))
 
     # Delete plan
     result = await session_store.delete_plan(session_id, plan_id)
@@ -464,7 +464,7 @@ async def test_set_active_plan(session_store: SessionStore) -> None:
         steps=[],
         status=PlanStatus.pending,
     )
-    await session_store.store_plan(session_id, plan_id, plan.model_dump())
+    await session_store.store_plan(session_id, plan_id, plan_to_dict(plan))
 
     # Set active plan
     result = await session_store.set_active_plan(session_id, plan_id)
@@ -495,7 +495,7 @@ async def test_get_active_plan(session_store: SessionStore) -> None:
         steps=[],
         status=PlanStatus.pending,
     )
-    await session_store.store_plan(session_id, plan_id, plan.model_dump())
+    await session_store.store_plan(session_id, plan_id, plan_to_dict(plan))
     await session_store.set_active_plan(session_id, plan_id)
 
     # Get active plan

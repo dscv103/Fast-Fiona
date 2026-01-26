@@ -13,10 +13,11 @@ from datetime import datetime
 from typing import Any
 
 import attr
-from pydantic import ValidationError
 
-from backend.app.planning import Plan
-from backend.app.schemas import JsonDict
+from backend.app.planning import Plan, plan_to_dict
+
+# Type alias for JSON dictionary
+type JsonDict = dict[str, Any]
 
 logger = logging.getLogger(__name__)
 
@@ -379,13 +380,36 @@ class SessionStore:
             ValueError: If plan_data is invalid or plan_id doesn't match
         """
         try:
-            validated_plan = Plan.model_validate(plan_data)
-        except ValidationError as e:
-            # Preserve structured validation error details for better debuggability
-            error_details = "; ".join(
-                f"{'.'.join(str(part) for part in err['loc'])}: {err['msg']}" for err in e.errors()
-            )
-            raise ValueError(f"Invalid plan data: {error_details}") from e
+            # Convert nested step dicts to PlanStep objects if needed
+            from backend.app.planning import PlanStep, PlanStatus, StepAction
+            from glom import glom
+            
+            steps_data = glom(plan_data, "steps", default=[])
+            steps = []
+            for step_data in steps_data:
+                if isinstance(step_data, dict):
+                    # Convert action string to enum if needed
+                    action = glom(step_data, "action", default=None)
+                    if isinstance(action, str):
+                        step_data = {**step_data, "action": StepAction(action)}
+                    # Convert status string to enum if needed
+                    status = glom(step_data, "status", default=None)
+                    if isinstance(status, str):
+                        step_data = {**step_data, "status": PlanStatus(status)}
+                    steps.append(PlanStep(**step_data))
+                else:
+                    steps.append(step_data)
+            
+            # Convert status string to enum if needed
+            status = glom(plan_data, "status", default=None)
+            if isinstance(status, str):
+                plan_data = {**plan_data, "status": PlanStatus(status)}
+            
+            # Create the plan with converted steps
+            validated_plan = Plan(**{**plan_data, "steps": steps})
+        except (TypeError, ValueError, KeyError) as e:
+            # Convert attrs errors to consistent format
+            raise ValueError(f"Invalid plan data: {str(e)}") from e
 
         if validated_plan.plan_id != plan_id:
             raise ValueError(
@@ -463,7 +487,7 @@ class SessionStore:
 
             # Normalize to dictionary for API compatibility and type consistency
             if isinstance(plan, Plan):
-                return plan.model_dump()
+                return plan_to_dict(plan)
 
             if isinstance(plan, dict):
                 return plan
@@ -654,7 +678,7 @@ class SessionStore:
 
             # Return as dictionary for API compatibility
             if isinstance(plan, Plan):
-                return plan.model_dump()
+                return plan_to_dict(plan)
 
             if isinstance(plan, dict):
                 return plan

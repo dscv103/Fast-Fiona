@@ -16,7 +16,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from glom import glom
 
 from backend.app.deps import CodingDependencies
-from backend.app.planning import Plan, PlanStatus, PlanStep, StepAction
+from backend.app.planning import Plan, PlanStatus, PlanStep, StepAction, plan_to_dict, step_to_dict
 from backend.app.schemas import (
     AgentRunDeferred,
     AgentRunFinal,
@@ -612,7 +612,7 @@ async def handle_plan_request(
         await session_store.store_plan(
             request.session_id,
             plan_id,
-            plan.model_dump(),
+            plan_to_dict(plan),
         )
         logger.info(
             "Generated and stored new plan",
@@ -630,7 +630,7 @@ async def handle_plan_request(
             plan_id=plan.plan_id,
             title=plan.title,
             description=plan.description,
-            steps=[step.model_dump() for step in plan.steps],
+            steps=[step_to_dict(step) for step in plan.steps],
             status=PlanStatusEnum(plan.status.value),
             message=f"Plan generated with {len(plan.steps)} steps. "
             f"Use mode='plan_and_execute' to execute.",
@@ -649,7 +649,7 @@ async def handle_plan_request(
         await session_store.update_plan(
             request.session_id,
             plan_id,
-            plan.model_dump(),
+            plan_to_dict(plan),
         )
 
         # Check if approval is needed
@@ -712,7 +712,7 @@ async def handle_plan_request(
             plan_id=plan.plan_id,
             title=plan.title,
             description=plan.description,
-            steps=[step.model_dump() for step in plan.steps],
+            steps=[step_to_dict(step) for step in plan.steps],
             status=PlanStatusEnum(plan.status.value),
             message=f"Plan execution: {progress['completed']}/{progress['total']} steps completed, "
             f"{progress['failed']} failed, {progress['pending']} pending",
