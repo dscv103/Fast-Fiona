@@ -13,6 +13,11 @@ from typing import Any, Literal, Self
 import attr
 from pydantic import BaseModel, Field, model_validator
 
+from backend.app.config import (
+    DEFAULT_MAX_SEARCH_MATCHES,
+    DEFAULT_SHELL_TIMEOUT_SEC,
+)
+
 # Result type pattern for typed error handling
 # -----------------------------------------------------------------------------
 # These types provide a standardized way to handle success/failure cases
@@ -177,14 +182,14 @@ class FsSearchArgs(BaseModel):
     pattern: str
     directory: str = "."
     file_glob: str = "**/*"
-    max_matches: int = 100
+    max_matches: int = DEFAULT_MAX_SEARCH_MATCHES
 
 
 class ShellRunArgs(BaseModel):
     """Arguments for running a shell command."""
 
     command: str
-    timeout_sec: int = 900
+    timeout_sec: int = DEFAULT_SHELL_TIMEOUT_SEC
     cwd: str = "."
     allow_network: bool = False
 

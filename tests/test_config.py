@@ -4,9 +4,36 @@ from __future__ import annotations
 
 from faker import Faker
 
-from backend.app.config import AppConfig
+from backend.app.config import (
+    DEFAULT_GIT_CACHE_MAXSIZE,
+    DEFAULT_GIT_CACHE_TTL_SEC,
+    DEFAULT_MAX_FILE_SIZE_BYTES,
+    DEFAULT_MAX_SEARCH_MATCHES,
+    DEFAULT_SHELL_TIMEOUT_SEC,
+    AppConfig,
+)
 
 fake = Faker()
+
+
+def test_module_level_constants() -> None:
+    """Test that module-level constants are defined correctly."""
+    assert DEFAULT_MAX_FILE_SIZE_BYTES == 10 * 1024 * 1024  # 10 MB
+    assert DEFAULT_MAX_SEARCH_MATCHES == 100
+    assert DEFAULT_SHELL_TIMEOUT_SEC == 900  # 15 minutes
+    assert DEFAULT_GIT_CACHE_TTL_SEC == 5
+    assert DEFAULT_GIT_CACHE_MAXSIZE == 50
+
+
+def test_appconfig_defaults_match_constants() -> None:
+    """Test that AppConfig defaults match module-level constants."""
+    config = AppConfig()
+
+    assert config.max_file_size_bytes == DEFAULT_MAX_FILE_SIZE_BYTES
+    assert config.max_search_matches == DEFAULT_MAX_SEARCH_MATCHES
+    assert config.default_shell_timeout_sec == DEFAULT_SHELL_TIMEOUT_SEC
+    assert config.git_cache_ttl_sec == DEFAULT_GIT_CACHE_TTL_SEC
+    assert config.git_cache_maxsize == DEFAULT_GIT_CACHE_MAXSIZE
 
 
 def test_appconfig_defaults() -> None:

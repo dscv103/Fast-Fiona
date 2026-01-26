@@ -18,17 +18,15 @@ import attr
 from cachetools import TTLCache
 from cachetools.keys import hashkey
 
-from backend.app.config import AppConfig
+from backend.app.config import DEFAULT_GIT_CACHE_MAXSIZE, DEFAULT_GIT_CACHE_TTL_SEC
 from backend.app.deps import CodingDependencies
 
 logger = logging.getLogger(__name__)
 
-# Get default config values for module-level cache initialization
-_default_config = AppConfig()
-
-# Module-level cache for git status (uses config defaults)
+# Module-level cache for git status (uses config module defaults)
 _git_status_cache: TTLCache[tuple[Any, ...], Any] = TTLCache(
-    maxsize=_default_config.git_cache_maxsize, ttl=_default_config.git_cache_ttl_sec
+    maxsize=DEFAULT_GIT_CACHE_MAXSIZE,
+    ttl=DEFAULT_GIT_CACHE_TTL_SEC,
 )
 
 # Lock for async-safe cache access (coordinates coroutines on the same event loop)
