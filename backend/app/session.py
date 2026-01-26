@@ -514,7 +514,6 @@ class SessionStore:
                 session_id,
             )
             return None
-            return None
 
 
 # Global singleton instance
