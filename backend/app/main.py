@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
-from typing import Any
 from uuid import uuid4
 
 from fastapi import FastAPI, HTTPException
@@ -26,6 +25,8 @@ from backend.app.schemas import (
     DeferredToolRequest,
     DeferredToolResult,
     ExecutionMode,
+    JsonDict,
+    JsonList,
     PlanStatusEnum,
 )
 from backend.app.session import get_session_store
@@ -66,7 +67,7 @@ async def root() -> dict[str, str]:
 
 
 @app.get("/api/health")
-async def health() -> dict[str, Any]:
+async def health() -> JsonDict:
     """Detailed health check with component status."""
     return {
         "status": "healthy",
@@ -86,10 +87,10 @@ async def health() -> dict[str, Any]:
 
 async def execute_tool_call(
     tool_name: str,
-    args: dict[str, Any],
+    args: JsonDict,
     deps: CodingDependencies,
     session_id: str,
-) -> dict[str, Any]:
+) -> JsonDict:
     """
     Execute a tool call with session tracking.
 
@@ -199,9 +200,9 @@ async def execute_tool_call(
 
 async def handle_deferred_results(
     session_id: str,
-    deferred_results: dict[str, Any],
+    deferred_results: JsonDict,
     deps: CodingDependencies,
-) -> dict[str, Any]:
+) -> JsonDict:
     """
     Process deferred results from user approval.
 
@@ -219,7 +220,7 @@ async def handle_deferred_results(
     if not session:
         raise ValueError(f"Session not found: {session_id}")
 
-    processed_results: dict[str, Any] = {}
+    processed_results: JsonDict = {}
     new_pending: dict[str, DeferredToolRequest] = {}
 
     for tool_call_id, result_data in deferred_results.items():
@@ -563,7 +564,7 @@ async def handle_plan_request(
                 # "write_file" and "execute_shell" with the correct argument keys.
                 if getattr(step, "command", None):
                     deferred_tool_name = "execute_shell"
-                    deferred_arguments: dict[str, Any] = {"command": step.command}
+                    deferred_arguments: JsonDict = {"command": step.command}
                 elif getattr(step, "file_path", None) is not None:
                     deferred_tool_name = "write_file"
                     deferred_arguments = {
@@ -758,9 +759,7 @@ async def generate_plan(
     return plan
 
 
-async def execute_plan_steps(
-    plan: Plan, deps: CodingDependencies, session_id: str
-) -> dict[str, Any]:
+async def execute_plan_steps(plan: Plan, deps: CodingDependencies, session_id: str) -> JsonDict:
     """
     Execute plan steps until completion, failure, or approval needed.
 
@@ -772,7 +771,7 @@ async def execute_plan_steps(
     Returns:
         Dictionary with execution results and status
     """
-    results: list[dict[str, Any]] = []
+    results: JsonList = []
 
     while plan.can_proceed():
         step = plan.get_current_step()
@@ -948,7 +947,7 @@ async def execute_single_step(step: PlanStep, deps: CodingDependencies, session_
 
 
 @app.get("/api/plan/{session_id}")
-async def list_plans(session_id: str) -> dict[str, Any]:
+async def list_plans(session_id: str) -> JsonDict:
     """
     List all plans for a session.
 
@@ -982,7 +981,7 @@ async def list_plans(session_id: str) -> dict[str, Any]:
 
 
 @app.get("/api/plan/{session_id}/{plan_id}")
-async def get_plan(session_id: str, plan_id: str) -> dict[str, Any]:
+async def get_plan(session_id: str, plan_id: str) -> JsonDict:
     """
     Get a specific plan by ID.
 
