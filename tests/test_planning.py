@@ -736,8 +736,6 @@ class TestPlanSerialization:
         """Test serializing a step to JSON."""
         import json
 
-        import attr
-
         step = PlanStep(
             step_id="step_1",
             action=StepAction.run_tests,
@@ -1240,3 +1238,40 @@ class TestComparePlans:
 
         assert diff["has_changes"] is True
         assert "root['title']" in str(diff["values_changed"])
+
+    def test_compare_plans_with_step_reordering(self) -> None:
+        """Test that compare_plans detects step reordering."""
+        from backend.app.planning import compare_plans
+
+        step1 = PlanStep(
+            step_id="step_1",
+            action=StepAction.create_file,
+            description="Create file A",
+        )
+
+        step2 = PlanStep(
+            step_id="step_2",
+            action=StepAction.create_file,
+            description="Create file B",
+        )
+
+        # Plan with steps in order: step1, step2
+        plan1 = Plan(
+            plan_id=fake.uuid4(),
+            session_id=fake.uuid4(),
+            title="Test Plan",
+            steps=[step1, step2],
+        )
+
+        # Plan with same steps but reordered: step2, step1
+        plan2 = Plan(
+            plan_id=plan1.plan_id,
+            session_id=plan1.session_id,
+            title=plan1.title,
+            steps=[step2, step1],
+        )
+
+        diff = compare_plans(plan1, plan2)
+
+        # Step reordering should be detected as a change
+        assert diff["has_changes"] is True

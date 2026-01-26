@@ -665,11 +665,11 @@ def compare_plans(old_plan: Plan, new_plan: Plan) -> dict[str, Any]:
     old_dict = plan_to_dict(old_plan)
     new_dict = plan_to_dict(new_plan)
 
-    # Perform deep comparison, ignoring order for lists where order doesn't matter semantically
+    # Perform deep comparison; list order is significant for plan steps
     diff = DeepDiff(
         old_dict,
         new_dict,
-        ignore_order=True,
+        ignore_order=False,
         verbose_level=2,  # Include both old and new values
     )
 

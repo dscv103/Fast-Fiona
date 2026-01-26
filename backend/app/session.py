@@ -565,8 +565,14 @@ class SessionStore:
             if old_plan and isinstance(old_plan, Plan):
                 diff = compare_plans(old_plan, validated_plan)
                 if diff["has_changes"]:
+                    # Count changes for summary
+                    num_values_changed = len(diff["values_changed"])
+                    num_items_added = len(diff["items_added"])
+                    num_items_removed = len(diff["items_removed"])
+
                     logger.info(
-                        "Plan updated with changes",
+                        f"Plan updated with changes: {num_values_changed} values changed, "
+                        f"{num_items_added} items added, {num_items_removed} items removed",
                         extra={
                             "session_id": session_id,
                             "operation": "update_plan",

@@ -617,5 +617,49 @@ async def test_update_plan_logs_differences(session_store: SessionStore, caplog)
     plan2 = attr.evolve(plan1, status=PlanStatus.in_progress)
     await session_store.update_plan(session_id, "plan-1", plan_to_dict(plan2))
 
-    # Check that changes were logged
-    assert any("Plan updated with changes" in record.message for record in caplog.records)
+    # Check that changes were logged with summary in message
+    log_messages = [record.message for record in caplog.records]
+    assert any(
+        "Plan updated with changes" in msg and "values changed" in msg for msg in log_messages
+    )
+
+
+@pytest.mark.anyio
+async def test_update_plan_replaces_not_appends(session_store: SessionStore) -> None:
+    """Test that updating the same plan_id replaces the entry, not appends."""
+    from backend.app.planning import plan_to_dict
+
+    session_id = fake.uuid4()
+    workspace_root = "/tmp/workspace"
+
+    # Create session
+    await session_store.get_or_create(session_id, workspace_root)
+
+    # Create and store initial plan
+    plan1 = Plan(
+        plan_id="plan-1",
+        session_id=session_id,
+        title="Version 1",
+        status=PlanStatus.pending,
+    )
+    await session_store.store_plan(session_id, "plan-1", plan_to_dict(plan1))
+
+    # Verify initial state
+    plan_ids = await session_store.list_plans(session_id)
+    assert len(plan_ids) == 1
+    assert plan_ids[0] == "plan-1"
+
+    # Update the same plan_id
+    plan2 = attr.evolve(plan1, title="Version 2", status=PlanStatus.in_progress)
+    await session_store.update_plan(session_id, "plan-1", plan_to_dict(plan2))
+
+    # Verify plan_id count hasn't increased (no duplicate keys)
+    plan_ids_after = await session_store.list_plans(session_id)
+    assert len(plan_ids_after) == 1, "Update should replace, not append duplicate key"
+    assert plan_ids_after[0] == "plan-1"
+
+    # Verify the plan was actually updated
+    retrieved_plan = await session_store.get_plan(session_id, "plan-1")
+    assert retrieved_plan is not None
+    assert retrieved_plan["title"] == "Version 2"
+    assert retrieved_plan["status"] == "in_progress"
