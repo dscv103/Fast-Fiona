@@ -11,13 +11,14 @@ import functools
 import logging
 import re
 import tempfile
-from collections.abc import Callable, Coroutine
+from collections.abc import Callable, Coroutine, Generator
 from pathlib import Path
 from typing import Any, TypeVar
 
 import anyio
 import attr
 from filelock import FileLock
+from more_itertools import chunked
 
 from backend.app.config import DEFAULT_MAX_SEARCH_MATCHES
 from backend.app.deps import CodingDependencies
@@ -44,9 +45,7 @@ def async_retry(
     delay: float = 1,
     backoff: float = 2,
     exceptions: type[BaseException] | tuple[type[BaseException], ...] = TRANSIENT_IO_ERRORS,
-) -> Callable[
-    [Callable[..., Coroutine[Any, Any, T]]], Callable[..., Coroutine[Any, Any, T]]
-]:
+) -> Callable[[Callable[..., Coroutine[Any, Any, T]]], Callable[..., Coroutine[Any, Any, T]]]:
     """
     Async-compatible retry decorator for coroutines.
 
@@ -426,6 +425,30 @@ async def _read_file_content(file_path: Path) -> str:
     return await anyio.Path(file_path).read_text(encoding="utf-8")
 
 
+def _iter_matching_files(safe_path: Path, file_glob: str) -> Generator[Path]:
+    """
+    Generator that yields files matching the glob pattern.
+
+    Uses generator pattern to avoid loading all file paths into memory at once.
+    This is more memory efficient for large codebases.
+
+    Args:
+        safe_path: Base path to search in
+        file_glob: Glob pattern for files to match
+
+    Yields:
+        Path objects for each matching file
+    """
+    for file_path in safe_path.glob(file_glob):
+        if file_path.is_file():
+            yield file_path
+
+
+# Batch size for processing files in chunks
+# 10 files per batch provides good balance between memory efficiency and I/O throughput
+_FILE_BATCH_SIZE = 10
+
+
 async def search_files(
     deps: CodingDependencies,
     pattern: str,
@@ -435,6 +458,10 @@ async def search_files(
 ) -> list[dict[str, Any]]:
     """
     Search for pattern in files recursively.
+
+    Uses generator-based file iteration with batch processing via more_itertools.chunked()
+    for memory efficiency. Early terminates when max_matches is reached without loading
+    all file paths into memory.
 
     Args:
         deps: Workspace dependencies and configuration
@@ -478,51 +505,63 @@ async def search_files(
 
         # Search files
         matches: list[dict[str, Any]] = []
+        files_processed = 0
 
-        # Get all files matching the glob pattern
-        file_paths: list[Path] = []
-        for file_path in safe_path.glob(file_glob):
-            if file_path.is_file():
-                file_paths.append(file_path)
+        # Generator - no memory allocation until needed
+        file_paths = _iter_matching_files(safe_path, file_glob)
 
-        # Search each file
-        for file_path in file_paths:
-            if len(matches) >= max_matches:
-                break
+        # Process in batches for efficient I/O
+        for batch in chunked(file_paths, _FILE_BATCH_SIZE):
+            for file_path in batch:
+                # Early termination when max reached
+                if len(matches) >= max_matches:
+                    logger.info(
+                        f"Searched directory: {directory} with pattern '{pattern}' "
+                        f"({len(matches)} matches, {files_processed} files processed, "
+                        "stopped early at max_matches)"
+                    )
+                    return matches
 
-            try:
-                # Skip if file is too large
-                file_size = file_path.stat().st_size
-                if file_size > deps.max_file_size_bytes:
-                    logger.debug(f"Skipping large file: {file_path}")
+                files_processed += 1
+
+                try:
+                    # Skip if file is too large
+                    file_size = file_path.stat().st_size
+                    if file_size > deps.max_file_size_bytes:
+                        logger.debug(f"Skipping large file: {file_path}")
+                        continue
+
+                    # Read file content with retry for transient failures
+                    content = await _read_file_content(file_path)
+
+                    # Search each line
+                    for line_num, line in enumerate(content.splitlines(), start=1):
+                        if len(matches) >= max_matches:
+                            logger.info(
+                                f"Searched directory: {directory} with pattern '{pattern}' "
+                                f"({len(matches)} matches, {files_processed} files processed, "
+                                "stopped early at max_matches)"
+                            )
+                            return matches
+
+                        if regex.search(line):
+                            relative_path = file_path.relative_to(deps.workspace_root)
+                            matches.append(
+                                {
+                                    "file_path": str(relative_path),
+                                    "line_number": line_num,
+                                    "line_content": line.strip(),
+                                }
+                            )
+
+                except (UnicodeDecodeError, OSError) as e:
+                    # Skip files that can't be read as text
+                    logger.debug(f"Skipping file {file_path}: {e}")
                     continue
-
-                # Read file content with retry for transient failures
-                content = await _read_file_content(file_path)
-
-                # Search each line
-                for line_num, line in enumerate(content.splitlines(), start=1):
-                    if len(matches) >= max_matches:
-                        break
-
-                    if regex.search(line):
-                        relative_path = file_path.relative_to(deps.workspace_root)
-                        matches.append(
-                            {
-                                "file_path": str(relative_path),
-                                "line_number": line_num,
-                                "line_content": line.strip(),
-                            }
-                        )
-
-            except (UnicodeDecodeError, OSError) as e:
-                # Skip files that can't be read as text
-                logger.debug(f"Skipping file {file_path}: {e}")
-                continue
 
         logger.info(
             f"Searched directory: {directory} with pattern '{pattern}' "
-            f"({len(matches)} matches, {len(file_paths)} files)"
+            f"({len(matches)} matches, {files_processed} files processed)"
         )
         return matches
 

@@ -420,9 +420,7 @@ async def test_apply_patch_mismatched_content(
     """Test that patching with mismatched content fails."""
     file_path = "patch_mismatch_test.txt"
     # Create file with content A
-    await fs.write_file(
-        coding_deps, file_path, "line 1\nline 2\nline 3\n", "Setup test file"
-    )
+    await fs.write_file(coding_deps, file_path, "line 1\nline 2\nline 3\n", "Setup test file")
 
     # Try to apply patch expecting content B (wrong content)
     patch = """@@ -1,3 +1,3 @@
@@ -749,9 +747,7 @@ async def test_write_file_retry_on_transient_failure(
     call_count = 0
     original_write_text = Path.write_text
 
-    def mock_write_text(
-        self: Path, content: str, *args: object, **kwargs: object
-    ) -> int | None:
+    def mock_write_text(self: Path, content: str, *args: object, **kwargs: object) -> int | None:
         nonlocal call_count
         call_count += 1
         if call_count < 2:
@@ -942,3 +938,190 @@ async def test_permission_error_not_retried(
 
     # Should be instant (no retries, which would add delays)
     assert elapsed < 0.5, "PermissionError should not be retried"
+
+
+# Tests for generator-based search_files memory efficiency
+
+
+@pytest.mark.anyio
+async def test_search_files_early_termination_with_many_files(
+    tmp_workspace: Path,
+) -> None:
+    """
+    Test that search_files terminates early when max_matches is reached.
+
+    This test verifies the generator-based implementation stops processing
+    files once max_matches is reached, rather than loading all file paths.
+    """
+    from backend.app.config import AppConfig
+    from backend.app.deps import CodingDependencies
+
+    # Create a workspace with many test files
+    num_files = 100
+    test_dir = tmp_workspace / "many_files"
+    test_dir.mkdir()
+
+    # Create files with known searchable content
+    for i in range(num_files):
+        (test_dir / f"file_{i:03d}.py").write_text(f"# File number {i}\nSEARCH_TARGET_{i}\n")
+
+    coding_deps = CodingDependencies(
+        workspace_root=tmp_workspace,
+        session_id=fake.uuid4(),
+        config=AppConfig(),
+    )
+
+    # Search with very low max_matches - should terminate early
+    matches = await fs.search_files(
+        coding_deps,
+        pattern="SEARCH_TARGET",
+        directory="many_files",
+        file_glob="**/*.py",
+        max_matches=5,
+    )
+
+    # Verify max_matches is enforced
+    assert len(matches) == 5
+    # Verify matches contain expected content
+    for match in matches:
+        assert "SEARCH_TARGET" in match["line_content"]
+
+
+@pytest.mark.anyio
+async def test_search_files_processes_all_files_when_few_matches(
+    tmp_workspace: Path,
+) -> None:
+    """
+    Test that search_files processes all files when matches are sparse.
+
+    This verifies the generator correctly iterates through all files when
+    max_matches hasn't been reached.
+    """
+    from backend.app.config import AppConfig
+    from backend.app.deps import CodingDependencies
+
+    # Create a workspace with many files but sparse matches
+    test_dir = tmp_workspace / "sparse_matches"
+    test_dir.mkdir()
+
+    # Create 50 files, only 3 have the search target
+    for i in range(50):
+        if i in [10, 25, 40]:  # Only these files match
+            content = f"# File {i}\nUNIQUE_SPARSE_TARGET\n"
+        else:
+            content = f"# File {i}\nno match here\n"
+        (test_dir / f"file_{i:03d}.py").write_text(content)
+
+    coding_deps = CodingDependencies(
+        workspace_root=tmp_workspace,
+        session_id=fake.uuid4(),
+        config=AppConfig(),
+    )
+
+    # Search - should find all 3 matches
+    matches = await fs.search_files(
+        coding_deps,
+        pattern="UNIQUE_SPARSE_TARGET",
+        directory="sparse_matches",
+        file_glob="**/*.py",
+        max_matches=100,
+    )
+
+    # Should find exactly 3 matches
+    assert len(matches) == 3
+
+
+@pytest.mark.anyio
+async def test_search_files_generator_batch_processing(
+    tmp_workspace: Path,
+) -> None:
+    """
+    Test that search_files correctly processes files in batches.
+
+    The batch size is 10 files, so with 25 files we expect 3 batches.
+    This test verifies all files are processed across batch boundaries.
+    """
+    from backend.app.config import AppConfig
+    from backend.app.deps import CodingDependencies
+
+    # Create 25 files (will be processed in 3 batches of 10, 10, 5)
+    test_dir = tmp_workspace / "batch_test"
+    test_dir.mkdir()
+
+    for i in range(25):
+        (test_dir / f"batch_{i:02d}.txt").write_text(f"BATCH_CONTENT_{i}\n")
+
+    coding_deps = CodingDependencies(
+        workspace_root=tmp_workspace,
+        session_id=fake.uuid4(),
+        config=AppConfig(),
+    )
+
+    # Search for a pattern that matches all files
+    matches = await fs.search_files(
+        coding_deps,
+        pattern="BATCH_CONTENT",
+        directory="batch_test",
+        file_glob="**/*.txt",
+        max_matches=100,
+    )
+
+    # Should find all 25 matches (one per file)
+    assert len(matches) == 25
+
+
+@pytest.mark.anyio
+async def test_search_files_memory_efficient_with_large_workspace(
+    tmp_workspace: Path,
+) -> None:
+    """
+    Test that search_files is memory efficient with many files.
+
+    Creates 1000 files and verifies:
+    1. Early termination when max_matches is reached
+    2. Memory usage stays reasonable (no OOM)
+
+    This is a performance/memory test as specified in the issue.
+    """
+    import tracemalloc
+
+    from backend.app.config import AppConfig
+    from backend.app.deps import CodingDependencies
+
+    # Create a large workspace with 1000 test files
+    test_dir = tmp_workspace / "large_workspace"
+    test_dir.mkdir()
+
+    num_files = 1000
+    for i in range(num_files):
+        (test_dir / f"file_{i:04d}.py").write_text(
+            f"# Python file {i}\n" f"def function_{i}():\n" f"    return MEMORY_TEST_TARGET_{i}\n"
+        )
+
+    coding_deps = CodingDependencies(
+        workspace_root=tmp_workspace,
+        session_id=fake.uuid4(),
+        config=AppConfig(),
+    )
+
+    # Track memory usage during search
+    tracemalloc.start()
+
+    # Search with early termination (max_matches=10)
+    result = await fs.search_files(
+        coding_deps,
+        pattern="MEMORY_TEST_TARGET",
+        directory="large_workspace",
+        file_glob="**/*.py",
+        max_matches=10,
+    )
+
+    current, peak = tracemalloc.get_traced_memory()
+    tracemalloc.stop()
+
+    # Verify results
+    assert len(result) == 10, "Should stop at max_matches"
+
+    # Peak memory should be reasonable (< 10MB even with 1000 files)
+    # The generator approach avoids loading all 1000 file paths at once
+    assert peak < 10 * 1024 * 1024, f"Peak memory {peak / (1024*1024):.2f}MB exceeds 10MB limit"
