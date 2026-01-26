@@ -494,3 +494,112 @@ class TestShellMetacharacterBlocking:
         assert not shell.is_command_allowed(coding_deps, "ls\nrm -rf /")
         assert not shell.is_command_allowed(coding_deps, "ls\rrm -rf /")
         assert not shell.is_command_allowed(coding_deps, "ls\r\nrm -rf /")
+
+
+class TestSanitizeCommandForLogging:
+    """Tests for sanitize_command_for_logging function."""
+
+    def test_bearer_token_redacted(self) -> None:
+        """Test that Bearer tokens are redacted."""
+        command = 'curl -H "Authorization: Bearer sk-abc123xyz"'
+        result = shell.sanitize_command_for_logging(command)
+        assert "sk-abc123xyz" not in result
+        assert "***REDACTED***" in result
+
+    def test_bearer_token_with_base64_characters(self) -> None:
+        """Test that Bearer tokens with base64 characters (/, +, =) are redacted."""
+        command = "curl -H 'Authorization: Bearer eyJhbGc/iOi+JIUzI1NiIsInR5cCI6Ikp='"
+        result = shell.sanitize_command_for_logging(command)
+        assert "eyJhbGc" not in result
+        assert "***REDACTED***" in result
+
+    def test_api_key_redacted(self) -> None:
+        """Test that API keys are redacted."""
+        command = "curl --api-key=secret123abc https://api.example.com"
+        result = shell.sanitize_command_for_logging(command)
+        assert "secret123abc" not in result
+        assert "***REDACTED***" in result
+
+    def test_api_key_with_underscore(self) -> None:
+        """Test that api_key parameter is redacted."""
+        command = "curl 'https://api.example.com?api_key=sk-proj-abc123'"
+        result = shell.sanitize_command_for_logging(command)
+        assert "sk-proj-abc123" not in result
+        assert "***REDACTED***" in result
+
+    def test_password_redacted(self) -> None:
+        """Test that password parameters are redacted."""
+        command = "mysql -u user password=mySecretPass123"
+        result = shell.sanitize_command_for_logging(command)
+        assert "mySecretPass123" not in result
+        assert "***REDACTED***" in result
+
+    def test_secret_redacted(self) -> None:
+        """Test that secret parameters are redacted."""
+        command = "export secret=super_secret_value_123"
+        result = shell.sanitize_command_for_logging(command)
+        assert "super_secret_value_123" not in result
+        assert "***REDACTED***" in result
+
+    def test_token_parameter_redacted(self) -> None:
+        """Test that token parameters are redacted."""
+        command = "curl -H 'X-Auth-Token: abc123token'"
+        result = shell.sanitize_command_for_logging(command)
+        assert "abc123token" not in result
+        assert "***REDACTED***" in result
+
+    def test_aws_access_key_redacted(self) -> None:
+        """Test that AWS access keys (AKIA...) are redacted."""
+        command = "export AWS_ACCESS_KEY_ID=AKIAIOSFODNN7EXAMPLE"
+        result = shell.sanitize_command_for_logging(command)
+        assert "AKIAIOSFODNN7EXAMPLE" not in result
+        assert "***REDACTED_AWS_KEY***" in result
+
+    def test_aws_temporary_key_redacted(self) -> None:
+        """Test that AWS temporary credentials (ASIA...) are redacted."""
+        command = "export AWS_ACCESS_KEY_ID=ASIAIOSFODNN7EXAMPLE"
+        result = shell.sanitize_command_for_logging(command)
+        assert "ASIAIOSFODNN7EXAMPLE" not in result
+        assert "***REDACTED_AWS_KEY***" in result
+
+    def test_aws_secret_key_redacted(self) -> None:
+        """Test that AWS secret access keys are redacted."""
+        command = "export aws_secret_access_key=wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"
+        result = shell.sanitize_command_for_logging(command)
+        assert "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY" not in result
+        assert "***REDACTED***" in result
+
+    def test_multiple_secrets_redacted(self) -> None:
+        """Test that multiple secrets in one command are all redacted."""
+        command = "curl -H 'Authorization: Bearer token123' --api-key=key456 password=pass789"
+        result = shell.sanitize_command_for_logging(command)
+        assert "token123" not in result
+        assert "key456" not in result
+        assert "pass789" not in result
+        assert result.count("***REDACTED***") >= 3
+
+    def test_safe_command_unchanged(self) -> None:
+        """Test that commands without secrets pass through unchanged."""
+        command = "ls -la /home/user/documents"
+        result = shell.sanitize_command_for_logging(command)
+        assert result == command
+
+    def test_safe_command_with_numbers_unchanged(self) -> None:
+        """Test that commands with regular numbers are not affected."""
+        command = "tail -n 100 logfile.txt"
+        result = shell.sanitize_command_for_logging(command)
+        assert result == command
+
+    def test_case_insensitive_matching(self) -> None:
+        """Test that patterns match case-insensitively."""
+        command1 = "Bearer TOKEN123"
+        command2 = "BEARER token456"
+        command3 = "PASSWORD=mypass"
+
+        result1 = shell.sanitize_command_for_logging(command1)
+        result2 = shell.sanitize_command_for_logging(command2)
+        result3 = shell.sanitize_command_for_logging(command3)
+
+        assert "TOKEN123" not in result1
+        assert "token456" not in result2
+        assert "mypass" not in result3

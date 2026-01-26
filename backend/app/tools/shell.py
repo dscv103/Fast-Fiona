@@ -80,30 +80,37 @@ def _get_safe_env() -> dict[str, str]:
 _REDACTED = r"\1***REDACTED***"
 _SENSITIVE_PATTERNS = [
     # Bearer tokens (e.g., "Authorization: Bearer sk-xxx")
-    (re.compile(r"(bearer\s+)[\w\-_.]+", re.IGNORECASE), _REDACTED),
+    # Uses [^\s'"]+ to match base64/URL-safe tokens with / and +
+    (re.compile(r"(bearer\s+)[^\s'\"]+", re.IGNORECASE), _REDACTED),
     # Token headers (e.g., "-H 'X-Token: xxx'")
-    (re.compile(r"(['\"]?[\w-]*token['\"]?\s*[:=]\s*['\"]?)[\w\-_.]+", re.IGNORECASE), _REDACTED),
+    (re.compile(r"(['\"]?[\w-]*token['\"]?\s*[:=]\s*['\"]?)[^\s'\"]+", re.IGNORECASE), _REDACTED),
     # API key parameters (e.g., "api_key=xxx")
-    (re.compile(r"(['\"]?api[_-]?key['\"]?\s*[:=]\s*['\"]?)[\w\-_.]+", re.IGNORECASE), _REDACTED),
+    (re.compile(r"(['\"]?api[_-]?key['\"]?\s*[:=]\s*['\"]?)[^\s'\"]+", re.IGNORECASE), _REDACTED),
     # Password parameters (e.g., "password=xxx")
-    (re.compile(r"(['\"]?password['\"]?\s*[:=]\s*['\"]?)[\w\-_.]+", re.IGNORECASE), _REDACTED),
+    (re.compile(r"(['\"]?password['\"]?\s*[:=]\s*['\"]?)[^\s'\"]+", re.IGNORECASE), _REDACTED),
     # Secret parameters (e.g., "secret=xxx")
-    (re.compile(r"(['\"]?secret['\"]?\s*[:=]\s*['\"]?)[\w\-_.]+", re.IGNORECASE), _REDACTED),
-    # AWS access keys (e.g., "AKIA...")
-    (re.compile(r"\b(AKIA[0-9A-Z]{16})\b"), "***REDACTED_AWS_KEY***"),
+    (re.compile(r"(['\"]?secret['\"]?\s*[:=]\s*['\"]?)[^\s'\"]+", re.IGNORECASE), _REDACTED),
+    # AWS access keys (AKIA for permanent, ASIA for temporary credentials)
+    (re.compile(r"\b(A[KS]IA[0-9A-Z]{16})\b"), "***REDACTED_AWS_KEY***"),
+    # AWS secret access keys (40 character base64-like strings following specific patterns)
+    (re.compile(
+        r"(aws[_-]?secret[_-]?(?:access[_-]?)?key['\"\s]*[:=]['\"\s]*)[A-Za-z0-9/+=]{40}",
+        re.IGNORECASE,
+    ), _REDACTED),
 ]
 
 
-def _sanitize_command_for_logging(command: str) -> str:
+def sanitize_command_for_logging(command: str) -> str:
     """
     Sanitize a command by redacting sensitive information before logging.
 
     This function redacts common patterns for:
-    - Bearer tokens
+    - Bearer tokens (including base64/JWT tokens)
     - API keys
     - Passwords
     - Secrets
-    - AWS access keys
+    - AWS access keys (AKIA permanent, ASIA temporary credentials)
+    - AWS secret access keys
 
     Args:
         command: The command string to sanitize
@@ -154,7 +161,7 @@ def is_command_allowed(deps: CodingDependencies, command: str) -> bool:
         True if command is allowed, False otherwise
     """
     # Sanitize command for logging to prevent leaking secrets
-    sanitized_command = _sanitize_command_for_logging(command)
+    sanitized_command = sanitize_command_for_logging(command)
 
     # Block shell metacharacters to prevent command chaining/injection
     if _contains_shell_metacharacters(command):
@@ -316,7 +323,7 @@ async def execute_shell(
         raise ValueError(f"Working directory is not a directory: {cwd}")
 
     # Sanitize command for logging to prevent leaking secrets
-    sanitized_command = _sanitize_command_for_logging(command)
+    sanitized_command = sanitize_command_for_logging(command)
 
     logger.info(
         "Executing shell command",

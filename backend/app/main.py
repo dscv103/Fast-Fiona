@@ -112,7 +112,7 @@ async def execute_tool_call(
         extra={
             "session_id": session_id,
             "tool_name": tool_name,
-            "args": args,
+            "arg_keys": list(args.keys()),
         },
     )
 

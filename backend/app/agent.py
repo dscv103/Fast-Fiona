@@ -52,7 +52,7 @@ import attr
 from backend.app.deps import CodingDependencies
 from backend.app.schemas import Failure, JsonDict, JsonList, Result, Success
 from backend.app.tools import fs, git, shell
-from backend.app.tools.shell import ShellResult, _sanitize_command_for_logging
+from backend.app.tools.shell import ShellResult, sanitize_command_for_logging
 
 logger = logging.getLogger(__name__)
 
@@ -409,7 +409,7 @@ class ToolExecutor:
             extra={
                 "session_id": self.session_id,
                 "tool_name": "execute_shell",
-                "command": _sanitize_command_for_logging(command),
+                "command": sanitize_command_for_logging(command),
                 "cwd": cwd,
                 "timeout_sec": timeout_sec,
                 "allow_network": allow_network,
