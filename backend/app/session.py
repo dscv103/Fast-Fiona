@@ -275,6 +275,36 @@ class SessionStore:
 
     # Plan management methods
 
+    def _validate_and_check_plan_id(self, plan_id: str, plan_data: dict[str, Any]) -> Plan:
+        """
+        Validate plan data and check plan_id consistency.
+
+        Args:
+            plan_id: Expected plan identifier
+            plan_data: Plan data as dictionary
+
+        Returns:
+            Validated Plan object
+
+        Raises:
+            ValueError: If plan_data is invalid or plan_id doesn't match
+        """
+        try:
+            validated_plan = Plan.model_validate(plan_data)
+        except ValidationError as e:
+            # Preserve structured validation error details for better debuggability
+            error_details = "; ".join(
+                f"{'.'.join(str(part) for part in err['loc'])}: {err['msg']}" for err in e.errors()
+            )
+            raise ValueError(f"Invalid plan data: {error_details}") from e
+
+        if validated_plan.plan_id != plan_id:
+            raise ValueError(
+                f"plan_id mismatch: parameter '{plan_id}' != data '{validated_plan.plan_id}'"
+            )
+
+        return validated_plan
+
     def store_plan(self, session_id: str, plan_id: str, plan_data: dict[str, Any]) -> None:
         """
         Store a plan in the session with validation.
@@ -292,17 +322,7 @@ class SessionStore:
             if not session:
                 raise ValueError(f"Session not found: {session_id}")
 
-            # Validate plan data before storage
-            try:
-                validated_plan = Plan.model_validate(plan_data)
-            except ValidationError as e:
-                raise ValueError(f"Invalid plan data: {e}") from e
-
-            # Ensure plan_id consistency
-            if validated_plan.plan_id != plan_id:
-                raise ValueError(
-                    f"plan_id mismatch: parameter '{plan_id}' != data '{validated_plan.plan_id}'"
-                )
+            validated_plan = self._validate_and_check_plan_id(plan_id, plan_data)
 
             session.plans[plan_id] = validated_plan
             session.last_activity = datetime.now()
@@ -326,12 +346,26 @@ class SessionStore:
                 return None
 
             plan = session.plans.get(plan_id)
-            if plan:
-                session.last_activity = datetime.now()
-                # Return as dictionary for API compatibility
-                if isinstance(plan, Plan):
-                    return plan.model_dump()
-            return plan
+            if not plan:
+                logger.debug(f"Plan not found: {plan_id} in session {session_id}")
+                return None
+
+            session.last_activity = datetime.now()
+
+            # Normalize to dictionary for API compatibility and type consistency
+            if isinstance(plan, Plan):
+                return plan.model_dump()
+
+            if isinstance(plan, dict):
+                return plan
+
+            logger.warning(
+                "Unexpected plan type %s for plan_id %s in session %s; returning None",
+                type(plan),
+                plan_id,
+                session_id,
+            )
+            return None
 
     def update_plan(self, session_id: str, plan_id: str, plan_data: dict[str, Any]) -> bool:
         """
@@ -358,17 +392,7 @@ class SessionStore:
                 logger.debug(f"Plan not found: {plan_id}")
                 return False
 
-            # Validate plan data before storage
-            try:
-                validated_plan = Plan.model_validate(plan_data)
-            except ValidationError as e:
-                raise ValueError(f"Invalid plan data: {e}") from e
-
-            # Ensure plan_id consistency
-            if validated_plan.plan_id != plan_id:
-                raise ValueError(
-                    f"plan_id mismatch: parameter '{plan_id}' != data '{validated_plan.plan_id}'"
-                )
+            validated_plan = self._validate_and_check_plan_id(plan_id, plan_data)
 
             session.plans[plan_id] = validated_plan
             session.last_activity = datetime.now()
@@ -472,10 +496,23 @@ class SessionStore:
                 return None
 
             plan = session.plans.get(session.active_plan_id)
+            if plan is None:
+                return None
+
             # Return as dictionary for API compatibility
             if isinstance(plan, Plan):
                 return plan.model_dump()
-            return plan
+
+            if isinstance(plan, dict):
+                return plan
+
+            logger.warning(
+                "Unexpected plan type %s for active plan %s in session %s",
+                type(plan),
+                session.active_plan_id,
+                session_id,
+            )
+            return None
 
 
 # Global singleton instance
