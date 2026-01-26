@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime
 
 import pytest
 from faker import Faker
@@ -17,8 +16,9 @@ fake = Faker()
 @pytest.fixture
 async def session_store() -> SessionStore:
     """Create a fresh SessionStore for each test."""
+    # Reset the global singleton and return it to avoid cross-test interference
     await reset_session_store()
-    return SessionStore()
+    return await get_session_store()
 
 
 @pytest.mark.anyio
@@ -224,7 +224,7 @@ async def test_get_session_count(session_store: SessionStore) -> None:
 
 @pytest.mark.anyio
 async def test_concurrent_session_creation() -> None:
-    """Test concurrent session creation."""
+    """Test concurrent session creation with different session IDs."""
     store = SessionStore()
 
     # Create 10 sessions concurrently
@@ -245,6 +245,36 @@ async def test_concurrent_session_creation() -> None:
         retrieved = await store.get(session.session_id)
         assert retrieved is not None
         assert retrieved.session_id == session.session_id
+
+
+@pytest.mark.anyio
+async def test_concurrent_get_or_create_same_session() -> None:
+    """Test concurrent get_or_create for the same session ID validates race-safety."""
+    store = SessionStore()
+    session_id = fake.uuid4()
+    workspace_root = "/tmp/workspace"
+
+    # Call get_or_create concurrently with the same session_id
+    sessions = await asyncio.gather(*[
+        store.get_or_create(session_id, workspace_root)
+        for _ in range(10)
+    ])
+
+    # All should return the same session object
+    assert len(sessions) == 10
+    
+    # All sessions should have the same session_id
+    for session in sessions:
+        assert session.session_id == session_id
+    
+    # All should have the same created_at (only one session was created)
+    created_at_values = [s.created_at for s in sessions]
+    assert len(set(created_at_values)) == 1, "All concurrent calls should get the same session instance"
+    
+    # Verify only one session exists in the store
+    all_sessions = await store.list_sessions()
+    assert len(all_sessions) == 1
+    assert all_sessions[0] == session_id
 
 
 @pytest.mark.anyio
