@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import pytest
 from faker import Faker
 
 from backend.app.planning import (
@@ -571,12 +572,13 @@ class TestSessionStorePlanMethods:
             "steps": [],
         }
 
-    def test_store_and_get_plan(self, tmp_path) -> None:
+    @pytest.mark.anyio
+    async def test_store_and_get_plan(self, tmp_path) -> None:
         """Test storing and retrieving a plan."""
         from backend.app.session import SessionStore
 
         store = SessionStore()
-        store.get_or_create("session_1", str(tmp_path))
+        await store.get_or_create("session_1", str(tmp_path))
 
         plan_data = {
             "plan_id": "plan_1",
@@ -585,122 +587,129 @@ class TestSessionStorePlanMethods:
             "steps": [],
         }
 
-        store.store_plan("session_1", "plan_1", plan_data)
-        retrieved = store.get_plan("session_1", "plan_1")
+        await store.store_plan("session_1", "plan_1", plan_data)
+        retrieved = await store.get_plan("session_1", "plan_1")
 
         assert retrieved is not None
         assert retrieved["plan_id"] == "plan_1"
         assert retrieved["title"] == "Test Plan"
 
-    def test_update_plan(self, tmp_path) -> None:
+    @pytest.mark.anyio
+    async def test_update_plan(self, tmp_path) -> None:
         """Test updating a plan."""
         from backend.app.session import SessionStore
 
         store = SessionStore()
-        store.get_or_create("session_1", str(tmp_path))
+        await store.get_or_create("session_1", str(tmp_path))
 
         plan_data = self._make_valid_plan("plan_1", "session_1", "Original Title")
-        store.store_plan("session_1", "plan_1", plan_data)
+        await store.store_plan("session_1", "plan_1", plan_data)
 
         updated_data = self._make_valid_plan("plan_1", "session_1", "Updated Title")
-        result = store.update_plan("session_1", "plan_1", updated_data)
+        result = await store.update_plan("session_1", "plan_1", updated_data)
 
         assert result is True
-        retrieved = store.get_plan("session_1", "plan_1")
+        retrieved = await store.get_plan("session_1", "plan_1")
         assert retrieved["title"] == "Updated Title"
 
-    def test_list_plans(self, tmp_path) -> None:
+    @pytest.mark.anyio
+    async def test_list_plans(self, tmp_path) -> None:
         """Test listing plans in a session."""
         from backend.app.session import SessionStore
 
         store = SessionStore()
-        store.get_or_create("session_1", str(tmp_path))
+        await store.get_or_create("session_1", str(tmp_path))
 
-        store.store_plan("session_1", "plan_1", self._make_valid_plan("plan_1", "session_1"))
-        store.store_plan("session_1", "plan_2", self._make_valid_plan("plan_2", "session_1"))
+        await store.store_plan("session_1", "plan_1", self._make_valid_plan("plan_1", "session_1"))
+        await store.store_plan("session_1", "plan_2", self._make_valid_plan("plan_2", "session_1"))
 
-        plan_ids = store.list_plans("session_1")
+        plan_ids = await store.list_plans("session_1")
 
         assert len(plan_ids) == 2
         assert "plan_1" in plan_ids
         assert "plan_2" in plan_ids
 
-    def test_delete_plan(self, tmp_path) -> None:
+    @pytest.mark.anyio
+    async def test_delete_plan(self, tmp_path) -> None:
         """Test deleting a plan."""
         from backend.app.session import SessionStore
 
         store = SessionStore()
-        store.get_or_create("session_1", str(tmp_path))
+        await store.get_or_create("session_1", str(tmp_path))
 
-        store.store_plan("session_1", "plan_1", self._make_valid_plan("plan_1", "session_1"))
-        assert store.get_plan("session_1", "plan_1") is not None
+        await store.store_plan("session_1", "plan_1", self._make_valid_plan("plan_1", "session_1"))
+        assert await store.get_plan("session_1", "plan_1") is not None
 
-        result = store.delete_plan("session_1", "plan_1")
+        result = await store.delete_plan("session_1", "plan_1")
 
         assert result is True
-        assert store.get_plan("session_1", "plan_1") is None
+        assert await store.get_plan("session_1", "plan_1") is None
 
-    def test_delete_active_plan_updates_session_state(self, tmp_path) -> None:
+    @pytest.mark.anyio
+    async def test_delete_active_plan_updates_session_state(self, tmp_path) -> None:
         """Test that deleting active plan updates session state."""
         from backend.app.session import SessionStore
 
         store = SessionStore()
-        session = store.get_or_create("session_1", str(tmp_path))
+        session = await store.get_or_create("session_1", str(tmp_path))
 
-        store.store_plan("session_1", "plan_1", self._make_valid_plan("plan_1", "session_1"))
-        store.set_active_plan("session_1", "plan_1")
+        await store.store_plan("session_1", "plan_1", self._make_valid_plan("plan_1", "session_1"))
+        await store.set_active_plan("session_1", "plan_1")
 
         assert session.active_plan_id == "plan_1"
         assert session.state == "executing_plan"
 
-        store.delete_plan("session_1", "plan_1")
+        await store.delete_plan("session_1", "plan_1")
 
         assert session.active_plan_id is None
         assert session.state == "active"
 
-    def test_set_active_plan(self, tmp_path) -> None:
+    @pytest.mark.anyio
+    async def test_set_active_plan(self, tmp_path) -> None:
         """Test setting active plan."""
         from backend.app.session import SessionStore
 
         store = SessionStore()
-        session = store.get_or_create("session_1", str(tmp_path))
+        session = await store.get_or_create("session_1", str(tmp_path))
 
-        store.store_plan("session_1", "plan_1", self._make_valid_plan("plan_1", "session_1"))
-        result = store.set_active_plan("session_1", "plan_1")
+        await store.store_plan("session_1", "plan_1", self._make_valid_plan("plan_1", "session_1"))
+        result = await store.set_active_plan("session_1", "plan_1")
 
         assert result is True
         assert session.active_plan_id == "plan_1"
         assert session.state == "executing_plan"
 
-    def test_get_active_plan(self, tmp_path) -> None:
+    @pytest.mark.anyio
+    async def test_get_active_plan(self, tmp_path) -> None:
         """Test getting active plan."""
         from backend.app.session import SessionStore
 
         store = SessionStore()
-        store.get_or_create("session_1", str(tmp_path))
+        await store.get_or_create("session_1", str(tmp_path))
 
         plan_data = self._make_valid_plan("plan_1", "session_1", "Active Plan")
-        store.store_plan("session_1", "plan_1", plan_data)
-        store.set_active_plan("session_1", "plan_1")
+        await store.store_plan("session_1", "plan_1", plan_data)
+        await store.set_active_plan("session_1", "plan_1")
 
-        active_plan = store.get_active_plan("session_1")
+        active_plan = await store.get_active_plan("session_1")
 
         assert active_plan is not None
         assert active_plan["title"] == "Active Plan"
 
-    def test_clear_active_plan(self, tmp_path) -> None:
+    @pytest.mark.anyio
+    async def test_clear_active_plan(self, tmp_path) -> None:
         """Test clearing active plan."""
         from backend.app.session import SessionStore
 
         store = SessionStore()
-        session = store.get_or_create("session_1", str(tmp_path))
+        session = await store.get_or_create("session_1", str(tmp_path))
 
-        store.store_plan("session_1", "plan_1", self._make_valid_plan("plan_1", "session_1"))
-        store.set_active_plan("session_1", "plan_1")
+        await store.store_plan("session_1", "plan_1", self._make_valid_plan("plan_1", "session_1"))
+        await store.set_active_plan("session_1", "plan_1")
 
         assert session.active_plan_id == "plan_1"
 
-        store.set_active_plan("session_1", None)
+        await store.set_active_plan("session_1", None)
 
         assert session.active_plan_id is None
         assert session.state == "active"
@@ -709,44 +718,47 @@ class TestSessionStorePlanMethods:
 class TestSessionStorePlanValidation:
     """Tests for plan validation in SessionStore."""
 
-    def test_store_plan_validates_required_fields(self, tmp_path) -> None:
+    @pytest.mark.anyio
+    async def test_store_plan_validates_required_fields(self, tmp_path) -> None:
         """Test that store_plan rejects plans missing required fields."""
         import pytest
 
         from backend.app.session import SessionStore
 
         store = SessionStore()
-        store.get_or_create("session_1", str(tmp_path))
+        await store.get_or_create("session_1", str(tmp_path))
 
         # Missing required fields: session_id, title
         invalid_plan = {"plan_id": "plan_1"}
 
         with pytest.raises(ValueError, match="Invalid plan data"):
-            store.store_plan("session_1", "plan_1", invalid_plan)
+            await store.store_plan("session_1", "plan_1", invalid_plan)
 
-    def test_store_plan_validates_missing_session_id(self, tmp_path) -> None:
+    @pytest.mark.anyio
+    async def test_store_plan_validates_missing_session_id(self, tmp_path) -> None:
         """Test that store_plan rejects plans missing session_id."""
         import pytest
 
         from backend.app.session import SessionStore
 
         store = SessionStore()
-        store.get_or_create("session_1", str(tmp_path))
+        await store.get_or_create("session_1", str(tmp_path))
 
         # Missing required field: session_id
         invalid_plan = {"plan_id": "plan_1", "title": "Test Plan"}
 
         with pytest.raises(ValueError, match="Invalid plan data"):
-            store.store_plan("session_1", "plan_1", invalid_plan)
+            await store.store_plan("session_1", "plan_1", invalid_plan)
 
-    def test_store_plan_validates_invalid_status(self, tmp_path) -> None:
+    @pytest.mark.anyio
+    async def test_store_plan_validates_invalid_status(self, tmp_path) -> None:
         """Test that store_plan rejects plans with invalid status values."""
         import pytest
 
         from backend.app.session import SessionStore
 
         store = SessionStore()
-        store.get_or_create("session_1", str(tmp_path))
+        await store.get_or_create("session_1", str(tmp_path))
 
         # Invalid status value
         invalid_plan = {
@@ -757,16 +769,17 @@ class TestSessionStorePlanValidation:
         }
 
         with pytest.raises(ValueError, match="Invalid plan data"):
-            store.store_plan("session_1", "plan_1", invalid_plan)
+            await store.store_plan("session_1", "plan_1", invalid_plan)
 
-    def test_store_plan_validates_step_fields(self, tmp_path) -> None:
+    @pytest.mark.anyio
+    async def test_store_plan_validates_step_fields(self, tmp_path) -> None:
         """Test that store_plan validates step data."""
         import pytest
 
         from backend.app.session import SessionStore
 
         store = SessionStore()
-        store.get_or_create("session_1", str(tmp_path))
+        await store.get_or_create("session_1", str(tmp_path))
 
         # Invalid step missing required fields
         invalid_plan = {
@@ -777,14 +790,15 @@ class TestSessionStorePlanValidation:
         }
 
         with pytest.raises(ValueError, match="Invalid plan data"):
-            store.store_plan("session_1", "plan_1", invalid_plan)
+            await store.store_plan("session_1", "plan_1", invalid_plan)
 
-    def test_store_plan_accepts_valid_plan(self, tmp_path) -> None:
+    @pytest.mark.anyio
+    async def test_store_plan_accepts_valid_plan(self, tmp_path) -> None:
         """Test that store_plan accepts a valid complete plan."""
         from backend.app.session import SessionStore
 
         store = SessionStore()
-        store.get_or_create("session_1", str(tmp_path))
+        await store.get_or_create("session_1", str(tmp_path))
 
         valid_plan = {
             "plan_id": "plan_1",
@@ -803,22 +817,23 @@ class TestSessionStorePlanValidation:
         }
 
         # Should not raise
-        store.store_plan("session_1", "plan_1", valid_plan)
+        await store.store_plan("session_1", "plan_1", valid_plan)
 
-        retrieved = store.get_plan("session_1", "plan_1")
+        retrieved = await store.get_plan("session_1", "plan_1")
         assert retrieved is not None
         assert retrieved["plan_id"] == "plan_1"
         assert retrieved["title"] == "Valid Test Plan"
         assert len(retrieved["steps"]) == 1
 
-    def test_update_plan_validates_data(self, tmp_path) -> None:
+    @pytest.mark.anyio
+    async def test_update_plan_validates_data(self, tmp_path) -> None:
         """Test that update_plan validates plan data."""
         import pytest
 
         from backend.app.session import SessionStore
 
         store = SessionStore()
-        store.get_or_create("session_1", str(tmp_path))
+        await store.get_or_create("session_1", str(tmp_path))
 
         # Store a valid plan first
         valid_plan = {
@@ -827,22 +842,23 @@ class TestSessionStorePlanValidation:
             "title": "Test Plan",
             "steps": [],
         }
-        store.store_plan("session_1", "plan_1", valid_plan)
+        await store.store_plan("session_1", "plan_1", valid_plan)
 
         # Try to update with invalid data
         invalid_update = {"plan_id": "plan_1"}  # Missing required fields
 
         with pytest.raises(ValueError, match="Invalid plan data"):
-            store.update_plan("session_1", "plan_1", invalid_update)
+            await store.update_plan("session_1", "plan_1", invalid_update)
 
-    def test_store_plan_validates_step_action_enum(self, tmp_path) -> None:
+    @pytest.mark.anyio
+    async def test_store_plan_validates_step_action_enum(self, tmp_path) -> None:
         """Test that store_plan validates step action enum values."""
         import pytest
 
         from backend.app.session import SessionStore
 
         store = SessionStore()
-        store.get_or_create("session_1", str(tmp_path))
+        await store.get_or_create("session_1", str(tmp_path))
 
         # Invalid action enum value
         invalid_plan = {
@@ -859,14 +875,15 @@ class TestSessionStorePlanValidation:
         }
 
         with pytest.raises(ValueError, match="Invalid plan data"):
-            store.store_plan("session_1", "plan_1", invalid_plan)
+            await store.store_plan("session_1", "plan_1", invalid_plan)
 
-    def test_store_plan_returns_validated_data(self, tmp_path) -> None:
+    @pytest.mark.anyio
+    async def test_store_plan_returns_validated_data(self, tmp_path) -> None:
         """Test that get_plan returns properly structured data after validation."""
         from backend.app.session import SessionStore
 
         store = SessionStore()
-        store.get_or_create("session_1", str(tmp_path))
+        await store.get_or_create("session_1", str(tmp_path))
 
         plan_data = {
             "plan_id": "plan_1",
@@ -875,8 +892,8 @@ class TestSessionStorePlanValidation:
             "steps": [],
         }
 
-        store.store_plan("session_1", "plan_1", plan_data)
-        retrieved = store.get_plan("session_1", "plan_1")
+        await store.store_plan("session_1", "plan_1", plan_data)
+        retrieved = await store.get_plan("session_1", "plan_1")
 
         # Validate that the returned data includes all fields (defaults populated)
         assert retrieved is not None
@@ -889,14 +906,15 @@ class TestSessionStorePlanValidation:
         assert "created_at" in retrieved  # Default value
         assert "updated_at" in retrieved  # Default value
 
-    def test_store_plan_rejects_plan_id_mismatch(self, tmp_path) -> None:
+    @pytest.mark.anyio
+    async def test_store_plan_rejects_plan_id_mismatch(self, tmp_path) -> None:
         """Test that store_plan rejects plans where plan_id parameter doesn't match data."""
         import pytest
 
         from backend.app.session import SessionStore
 
         store = SessionStore()
-        store.get_or_create("session_1", str(tmp_path))
+        await store.get_or_create("session_1", str(tmp_path))
 
         # plan_id in data doesn't match the parameter
         mismatched_plan = {
@@ -907,16 +925,17 @@ class TestSessionStorePlanValidation:
         }
 
         with pytest.raises(ValueError, match="plan_id mismatch"):
-            store.store_plan("session_1", "different_key", mismatched_plan)
+            await store.store_plan("session_1", "different_key", mismatched_plan)
 
-    def test_update_plan_rejects_plan_id_mismatch(self, tmp_path) -> None:
+    @pytest.mark.anyio
+    async def test_update_plan_rejects_plan_id_mismatch(self, tmp_path) -> None:
         """Test that update_plan rejects plans where plan_id parameter doesn't match data."""
         import pytest
 
         from backend.app.session import SessionStore
 
         store = SessionStore()
-        store.get_or_create("session_1", str(tmp_path))
+        await store.get_or_create("session_1", str(tmp_path))
 
         # First, store a valid plan
         valid_plan = {
@@ -925,7 +944,7 @@ class TestSessionStorePlanValidation:
             "title": "Test Plan",
             "steps": [],
         }
-        store.store_plan("session_1", "plan_1", valid_plan)
+        await store.store_plan("session_1", "plan_1", valid_plan)
 
         # Try to update with mismatched plan_id
         mismatched_update = {
@@ -936,4 +955,4 @@ class TestSessionStorePlanValidation:
         }
 
         with pytest.raises(ValueError, match="plan_id mismatch"):
-            store.update_plan("session_1", "plan_1", mismatched_update)
+            await store.update_plan("session_1", "plan_1", mismatched_update)

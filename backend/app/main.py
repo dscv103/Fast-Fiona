@@ -69,6 +69,7 @@ async def root() -> dict[str, str]:
 @app.get("/api/health")
 async def health() -> JsonDict:
     """Detailed health check with component status."""
+    session_store = await get_session_store()
     return {
         "status": "healthy",
         "version": "0.1.0",
@@ -80,7 +81,7 @@ async def health() -> JsonDict:
             "session_store": "ready",
         },
         "sessions": {
-            "active": get_session_store().get_session_count(),
+            "active": await session_store.get_session_count(),
         },
     }
 
@@ -221,8 +222,8 @@ async def handle_deferred_results(
     Returns:
         Dictionary with processed results and any new pending approvals
     """
-    session_store = get_session_store()
-    session = session_store.get(session_id)
+    session_store = await get_session_store()
+    session = await session_store.get(session_id)
 
     if not session:
         raise ValueError(f"Session not found: {session_id}")
@@ -245,7 +246,7 @@ async def handle_deferred_results(
         )
 
         # Check if this tool call was already completed
-        if session_store.is_tool_completed(session_id, result.tool_call_id):
+        if await session_store.is_tool_completed(session_id, result.tool_call_id):
             logger.info(
                 "Tool call already completed, skipping",
                 extra={
@@ -282,7 +283,7 @@ async def handle_deferred_results(
             try:
                 # Mark as completed BEFORE execution to prevent double-execution
                 # if request times out and client retries
-                session_store.mark_tool_completed(session_id, tool_call_id)
+                await session_store.mark_tool_completed(session_id, tool_call_id)
 
                 # Execute the approved tool call
                 execution_result = await execute_tool_call(
@@ -295,7 +296,7 @@ async def handle_deferred_results(
                 processed_results[tool_call_id] = execution_result
 
                 # Resolve approval after successful execution
-                session_store.resolve_approval(session_id, tool_call_id, execution_result)
+                await session_store.resolve_approval(session_id, tool_call_id, execution_result)
 
             except Exception as e:
                 logger.error(
@@ -312,17 +313,17 @@ async def handle_deferred_results(
                     "error": str(e),
                 }
                 # Still resolve the approval (tool is already marked completed)
-                session_store.resolve_approval(session_id, tool_call_id, None)
+                await session_store.resolve_approval(session_id, tool_call_id, None)
         else:
             # User rejected the tool call - mark completed to prevent retry
-            session_store.mark_tool_completed(session_id, tool_call_id)
+            await session_store.mark_tool_completed(session_id, tool_call_id)
             processed_results[tool_call_id] = {
                 "success": False,
                 "rejected": True,
                 "message": "User rejected the action",
             }
             # Resolve the approval
-            session_store.resolve_approval(session_id, tool_call_id, None)
+            await session_store.resolve_approval(session_id, tool_call_id, None)
 
     return {
         "processed_results": processed_results,
@@ -379,8 +380,8 @@ async def run_agent(
         )
 
         # Get or create session
-        session_store = get_session_store()
-        session_store.get_or_create(
+        session_store = await get_session_store()
+        await session_store.get_or_create(
             request.session_id,
             str(workspace_root),
         )
@@ -453,7 +454,7 @@ async def run_agent(
             )
 
             # Add to pending approvals
-            session_store.add_pending_approval(
+            await session_store.add_pending_approval(
                 request.session_id,
                 tool_call_id,
                 {
@@ -582,12 +583,12 @@ async def handle_plan_request(
     Returns:
         Plan response, final result, or deferred response
     """
-    session_store = get_session_store()
+    session_store = await get_session_store()
     plan_id = request.plan_id or f"plan_{uuid4().hex[:8]}"
 
     # Check if continuing an existing plan
     if request.plan_id:
-        existing_plan_data = session_store.get_plan(request.session_id, request.plan_id)
+        existing_plan_data = await session_store.get_plan(request.session_id, request.plan_id)
         if existing_plan_data:
             plan = Plan(**existing_plan_data)
             logger.info(
@@ -608,7 +609,7 @@ async def handle_plan_request(
         plan = await generate_plan(request.prompt, plan_id, request.session_id, deps)
 
         # Store the plan in the session
-        session_store.store_plan(
+        await session_store.store_plan(
             request.session_id,
             plan_id,
             plan.model_dump(),
@@ -638,14 +639,14 @@ async def handle_plan_request(
     # For plan_and_execute mode, execute steps
     if request.mode == ExecutionMode.plan_and_execute:
         # Set as active plan
-        session_store.set_active_plan(request.session_id, plan_id)
+        await session_store.set_active_plan(request.session_id, plan_id)
         plan.mark_started()
 
         # Execute steps until completion, failure, or approval needed
         result = await execute_plan_steps(plan, deps, request.session_id)
 
         # Update stored plan
-        session_store.update_plan(
+        await session_store.update_plan(
             request.session_id,
             plan_id,
             plan.model_dump(),
@@ -684,7 +685,7 @@ async def handle_plan_request(
                     arguments=deferred_arguments,
                     reason=step.description,
                 )
-                session_store.add_pending_approval(
+                await session_store.add_pending_approval(
                     request.session_id,
                     tool_call_id,
                     {
@@ -705,7 +706,7 @@ async def handle_plan_request(
 
         # Clear active plan if plan has finished (completed or failed)
         if plan.status in {PlanStatus.completed, PlanStatus.failed}:
-            session_store.set_active_plan(request.session_id, None)
+            await session_store.set_active_plan(request.session_id, None)
 
         return AgentRunPlan(
             plan_id=plan.plan_id,
@@ -1056,12 +1057,12 @@ async def list_plans(session_id: str) -> JsonDict:
     Returns:
         Dictionary with plan IDs and their status
     """
-    session_store = get_session_store()
-    plan_ids = session_store.list_plans(session_id)
+    session_store = await get_session_store()
+    plan_ids = await session_store.list_plans(session_id)
 
     plans_summary = []
     for plan_id in plan_ids:
-        plan_data = session_store.get_plan(session_id, plan_id)
+        plan_data = await session_store.get_plan(session_id, plan_id)
         if plan_data:
             plans_summary.append(
                 {
@@ -1094,8 +1095,8 @@ async def get_plan(session_id: str, plan_id: str) -> JsonDict:
     Raises:
         HTTPException: If plan not found
     """
-    session_store = get_session_store()
-    plan_data = session_store.get_plan(session_id, plan_id)
+    session_store = await get_session_store()
+    plan_data = await session_store.get_plan(session_id, plan_id)
 
     if not plan_data:
         raise HTTPException(
@@ -1121,8 +1122,8 @@ async def delete_plan(session_id: str, plan_id: str) -> dict[str, str]:
     Raises:
         HTTPException: If plan not found
     """
-    session_store = get_session_store()
-    if not session_store.delete_plan(session_id, plan_id):
+    session_store = await get_session_store()
+    if not await session_store.delete_plan(session_id, plan_id):
         raise HTTPException(
             status_code=404,
             detail=f"Plan not found: {plan_id}",
