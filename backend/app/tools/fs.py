@@ -22,6 +22,7 @@ from more_itertools import chunked
 
 from backend.app.config import DEFAULT_MAX_SEARCH_MATCHES
 from backend.app.deps import CodingDependencies
+from backend.app.schemas import JsonList
 
 logger = logging.getLogger(__name__)
 
@@ -455,7 +456,7 @@ async def search_files(
     directory: str = ".",
     file_glob: str = "**/*",
     max_matches: int = DEFAULT_MAX_SEARCH_MATCHES,
-) -> list[dict[str, Any]]:
+) -> JsonList:
     """
     Search for pattern in files recursively.
 
@@ -504,7 +505,7 @@ async def search_files(
             raise ValueError(f"Invalid regex pattern: {pattern}") from e
 
         # Search files
-        matches: list[dict[str, Any]] = []
+        matches: JsonList = []
         files_processed = 0
 
         # Generator - no memory allocation until needed

@@ -18,6 +18,17 @@ from backend.app.config import (
     DEFAULT_SHELL_TIMEOUT_SEC,
 )
 
+# Type aliases for JSON-like data structures
+# -----------------------------------------------------------------------------
+# These aliases improve readability and maintainability by centralizing
+# frequently-used complex types. They are compile-time only with no runtime overhead.
+
+type JsonDict = dict[str, Any]
+"""Type alias for a JSON-like dictionary with string keys and any values."""
+
+type JsonList = list[dict[str, Any]]
+"""Type alias for a list of JSON-like dictionaries."""
+
 # Result type pattern for typed error handling
 # -----------------------------------------------------------------------------
 # These types provide a standardized way to handle success/failure cases
@@ -100,7 +111,7 @@ class AgentRunRequest(BaseModel):
     session_id: str
     prompt: str
     workspace_root: str  # absolute path
-    deferred_results: dict[str, Any] | None = None
+    deferred_results: JsonDict | None = None
     mode: ExecutionMode = ExecutionMode.execute
     plan_id: str | None = Field(
         default=None,
@@ -120,7 +131,7 @@ class DeferredToolRequest(BaseModel):
 
     tool_call_id: str
     tool_name: str
-    arguments: dict[str, Any]
+    arguments: JsonDict
     reason: str
 
 
@@ -238,7 +249,7 @@ class AgentRunPlan(BaseModel):
     plan_id: str
     title: str
     description: str | None = None
-    steps: list[dict[str, Any]] = Field(default_factory=list)
+    steps: JsonList = Field(default_factory=list)
     status: PlanStatusEnum = PlanStatusEnum.pending
     message: str | None = None
 

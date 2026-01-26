@@ -16,6 +16,7 @@ import attr
 from pydantic import ValidationError
 
 from backend.app.planning import Plan
+from backend.app.schemas import JsonDict
 
 logger = logging.getLogger(__name__)
 
@@ -41,14 +42,14 @@ class Session:
     workspace_root: str
     created_at: datetime
     last_activity: datetime
-    pending_approvals: dict[str, Any] = attr.field(factory=dict)
+    pending_approvals: JsonDict = attr.field(factory=dict)
     completed_tool_calls: set[str] = attr.field(factory=set)
     state: str = attr.field(default="active")
-    plans: dict[str, Any] = attr.field(factory=dict)
+    plans: JsonDict = attr.field(factory=dict)
     active_plan_id: str | None = attr.field(default=None)
 
     @state.validator
-    def _validate_state(self, attribute: attr.Attribute, value: str) -> None:
+    def _validate_state(self, attribute: attr.Attribute[str], value: str) -> None:
         """Validate that state is one of the allowed values."""
         allowed_states = {"active", "waiting_approval", "completed", "planning", "executing_plan"}
         if value not in allowed_states:
@@ -275,7 +276,7 @@ class SessionStore:
 
     # Plan management methods
 
-    def _validate_and_check_plan_id(self, plan_id: str, plan_data: dict[str, Any]) -> Plan:
+    def _validate_and_check_plan_id(self, plan_id: str, plan_data: JsonDict) -> Plan:
         """
         Validate plan data and check plan_id consistency.
 
@@ -305,7 +306,7 @@ class SessionStore:
 
         return validated_plan
 
-    def store_plan(self, session_id: str, plan_id: str, plan_data: dict[str, Any]) -> None:
+    def store_plan(self, session_id: str, plan_id: str, plan_data: JsonDict) -> None:
         """
         Store a plan in the session with validation.
 
@@ -328,7 +329,7 @@ class SessionStore:
             session.last_activity = datetime.now()
             logger.info(f"Stored plan {plan_id} in session {session_id}")
 
-    def get_plan(self, session_id: str, plan_id: str) -> dict[str, Any] | None:
+    def get_plan(self, session_id: str, plan_id: str) -> JsonDict | None:
         """
         Get a plan from the session.
 
@@ -367,7 +368,7 @@ class SessionStore:
             )
             return None
 
-    def update_plan(self, session_id: str, plan_id: str, plan_data: dict[str, Any]) -> bool:
+    def update_plan(self, session_id: str, plan_id: str, plan_data: JsonDict) -> bool:
         """
         Update a plan in the session with validation.
 
@@ -480,7 +481,7 @@ class SessionStore:
             logger.debug(f"Set active plan to {plan_id} in session {session_id}")
             return True
 
-    def get_active_plan(self, session_id: str) -> dict[str, Any] | None:
+    def get_active_plan(self, session_id: str) -> JsonDict | None:
         """
         Get the active plan for a session.
 
@@ -512,6 +513,7 @@ class SessionStore:
                 session.active_plan_id,
                 session_id,
             )
+            return None
             return None
 
 

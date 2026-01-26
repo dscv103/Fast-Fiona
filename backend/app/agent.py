@@ -17,12 +17,11 @@ Future integration with pydantic-ai:
 from __future__ import annotations
 
 import logging
-from typing import Any
 
 import attr
 
 from backend.app.deps import CodingDependencies
-from backend.app.schemas import Failure, Result, Success
+from backend.app.schemas import Failure, JsonDict, JsonList, Result, Success
 from backend.app.tools import fs, git, shell
 from backend.app.tools.shell import ShellResult
 
@@ -71,7 +70,7 @@ class ApprovalRequired(Exception):
     """
 
     tool_name: str
-    arguments: dict[str, Any]
+    arguments: JsonDict
     reason: str
 
     def __str__(self) -> str:
@@ -237,7 +236,7 @@ class ToolExecutor:
         directory: str = ".",
         file_glob: str = "**/*",
         max_matches: int = 100,
-    ) -> list[dict[str, Any]]:
+    ) -> JsonList:
         """
         Search for pattern in files recursively.
 
@@ -262,7 +261,7 @@ class ToolExecutor:
                 directory: str = ".",
                 file_glob: str = "**/*",
                 max_matches: int = 100,
-            ) -> list[dict[str, Any]]:
+            ) -> JsonList:
                 executor = ToolExecutor(deps=ctx.deps, session_id=ctx.deps.session_id)
                 return await executor.search_files(pattern, directory, file_glob, max_matches)
         """
@@ -370,7 +369,7 @@ class ToolExecutor:
 
     # Git operations
 
-    async def git_status(self, cwd: str = ".") -> dict[str, Any]:
+    async def git_status(self, cwd: str = ".") -> JsonDict:
         """
         Get git repository status.
 
@@ -390,7 +389,7 @@ class ToolExecutor:
             async def git_status(
                 ctx: RunContext[CodingDependencies],
                 cwd: str = "."
-            ) -> dict[str, Any]:
+            ) -> JsonDict:
                 executor = ToolExecutor(deps=ctx.deps, session_id=ctx.deps.session_id)
                 return await executor.git_status(cwd)
         """
