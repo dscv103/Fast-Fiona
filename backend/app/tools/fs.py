@@ -11,7 +11,7 @@ import functools
 import logging
 import re
 import tempfile
-from collections.abc import Callable, Coroutine, Generator
+from collections.abc import Callable, Coroutine, Iterator
 from pathlib import Path
 from typing import Any, TypeVar
 
@@ -425,7 +425,7 @@ async def _read_file_content(file_path: Path) -> str:
     return await anyio.Path(file_path).read_text(encoding="utf-8")
 
 
-def _iter_matching_files(safe_path: Path, file_glob: str) -> Generator[Path]:
+def _iter_matching_files(safe_path: Path, file_glob: str) -> Iterator[Path]:
     """
     Generator that yields files matching the glob pattern.
 
