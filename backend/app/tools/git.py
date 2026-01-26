@@ -157,7 +157,10 @@ def _parse_porcelain_status(output: str) -> tuple[list[str], list[str], list[str
         output: Output from git status --porcelain
 
     Returns:
-        Tuple of (staged, changed, untracked) file lists
+        Tuple of (staged, changed, untracked) file lists.
+        Note: This order is different from the GitStatus dataclass field order
+        (changed, staged, untracked); callers should always unpack explicitly
+        and/or pass values by name rather than relying on positional matching.
 
     Raises:
         ValueError: If output format is invalid (missing space at position 2)
@@ -187,10 +190,17 @@ def _parse_porcelain_status(output: str) -> tuple[list[str], list[str], list[str
         filepath = line[3:]
 
         # Handle renamed/copied files: "R  old.py -> new.py" or "C  orig -> copy"
-        if index_status in ("R", "C") or worktree_status in ("R", "C"):
+        # Note: R/C status only appears in index position (first char), never worktree
+        if index_status in ("R", "C"):
             if " -> " in filepath:
                 # Use the new/destination path
                 filepath = filepath.split(" -> ", 1)[1]
+            else:
+                logger.warning(
+                    "Rename/copy status at line %d missing ' -> ' separator: %r",
+                    line_num,
+                    line,
+                )
 
         # Classify by status
         if index_status == "?" and worktree_status == "?":
