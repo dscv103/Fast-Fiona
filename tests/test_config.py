@@ -79,7 +79,7 @@ def test_appconfig_equality() -> None:
     assert config1 != config3
 
 
-def test_appconfig_is_immutable_by_default() -> None:
+def test_appconfig_is_mutable() -> None:
     """Test that AppConfig instances are mutable (attrs default behavior).
 
     Note: attrs @attr.define creates mutable classes by default.

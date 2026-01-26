@@ -16,7 +16,6 @@ from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from glom import glom
 
-from backend.app.config import AppConfig
 from backend.app.deps import CodingDependencies
 from backend.app.planning import Plan, PlanStatus, PlanStep, StepAction
 from backend.app.schemas import (
@@ -38,9 +37,6 @@ logging.basicConfig(
     format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
 )
 logger = logging.getLogger(__name__)
-
-# Application configuration
-_app_config = AppConfig()
 
 # Create FastAPI app
 app = FastAPI(
