@@ -8,13 +8,69 @@ and dependency configuration.
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any, Callable
 
+import attr
 import pytest
 from faker import Faker
 
 from backend.app.deps import CodingDependencies
 
 fake = Faker()
+
+
+# Test data classes using attrs for type safety
+# -----------------------------------------------------------------------------
+
+
+@attr.define
+class SampleMetadata:
+    """Sample metadata structure for tests."""
+
+    score: int
+    active: bool
+
+
+@attr.define
+class SampleData:
+    """Generic sample data for tests."""
+
+    id: str
+    name: str
+    email: str
+    created_at: str
+    metadata: SampleMetadata
+
+
+@attr.define
+class SampleUser:
+    """Sample user data for tests."""
+
+    user_id: str
+    username: str
+    email: str
+
+
+@attr.define
+class SamplePlan:
+    """Sample plan data for tests."""
+
+    plan_id: str
+    session_id: str
+    title: str
+    steps: list[dict[str, Any]] = attr.field(factory=list)
+    status: str = "pending"
+
+
+@attr.define
+class SampleSession:
+    """Sample session data for tests."""
+
+    session_id: str
+    workspace_root: str
+    state: str = "active"
+    pending_approvals: list[str] = attr.field(factory=list)
+    completed_tool_calls: list[str] = attr.field(factory=list)
 
 
 @pytest.fixture
@@ -60,3 +116,116 @@ def coding_deps(tmp_workspace: Path) -> CodingDependencies:
         workspace_root=tmp_workspace,
         session_id=fake.uuid4(),
     )
+
+
+# Fixtures using attrs classes for type-safe test data
+# -----------------------------------------------------------------------------
+
+
+@pytest.fixture
+def sample_data() -> SampleData:
+    """Generate realistic test data with type safety."""
+    return SampleData(
+        id=fake.uuid4(),
+        name=fake.name(),
+        email=fake.email(),
+        created_at=fake.iso8601(),
+        metadata=SampleMetadata(
+            score=fake.random_int(1, 100),
+            active=fake.boolean(),
+        ),
+    )
+
+
+@pytest.fixture
+def sample_user() -> SampleUser:
+    """Generate test user."""
+    return SampleUser(
+        user_id=fake.uuid4(),
+        username=fake.user_name(),
+        email=fake.email(),
+    )
+
+
+@pytest.fixture
+def sample_plan() -> SamplePlan:
+    """Generate test plan."""
+    return SamplePlan(
+        plan_id=fake.uuid4(),
+        session_id=fake.uuid4(),
+        title="Test Plan",
+        steps=[],
+    )
+
+
+@pytest.fixture
+def sample_session() -> SampleSession:
+    """Generate test session."""
+    return SampleSession(
+        session_id=fake.uuid4(),
+        workspace_root="/tmp/workspace",
+    )
+
+
+# Factory fixtures for creating multiple instances
+# -----------------------------------------------------------------------------
+
+
+@pytest.fixture
+def user_factory() -> Callable[..., SampleUser]:
+    """Factory for creating multiple test users."""
+
+    def _make_user(**overrides: Any) -> SampleUser:
+        defaults = {
+            "user_id": fake.uuid4(),
+            "username": fake.user_name(),
+            "email": fake.email(),
+        }
+        defaults.update(overrides)
+        return SampleUser(**defaults)
+
+    return _make_user
+
+
+@pytest.fixture
+def plan_factory() -> Callable[..., SamplePlan]:
+    """Factory for creating multiple test plans."""
+
+    def _make_plan(**overrides: Any) -> SamplePlan:
+        defaults = {
+            "plan_id": fake.uuid4(),
+            "session_id": fake.uuid4(),
+            "title": fake.sentence(),
+            "steps": [],
+            "status": "pending",
+        }
+        defaults.update(overrides)
+        return SamplePlan(**defaults)
+
+    return _make_plan
+
+
+@pytest.fixture
+def data_factory() -> Callable[..., SampleData]:
+    """Factory for creating multiple test data instances."""
+
+    def _make_data(**overrides: Any) -> SampleData:
+        # Handle metadata separately
+        metadata_overrides = overrides.pop("metadata", {})
+        metadata_defaults = {
+            "score": fake.random_int(1, 100),
+            "active": fake.boolean(),
+        }
+        metadata_defaults.update(metadata_overrides)
+
+        defaults = {
+            "id": fake.uuid4(),
+            "name": fake.name(),
+            "email": fake.email(),
+            "created_at": fake.iso8601(),
+            "metadata": SampleMetadata(**metadata_defaults),
+        }
+        defaults.update(overrides)
+        return SampleData(**defaults)
+
+    return _make_data
