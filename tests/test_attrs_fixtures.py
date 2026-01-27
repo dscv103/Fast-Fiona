@@ -2,10 +2,9 @@
 
 from __future__ import annotations
 
-from typing import Callable
+from collections.abc import Callable
 
 import attr
-import pytest
 
 from tests.conftest import SampleData, SamplePlan, SampleUser
 
